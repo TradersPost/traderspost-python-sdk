@@ -13,6 +13,9 @@
     # later, before ``tokens.expired(60)`` says so:
     tokens = oauth.refresh(tokens.refresh_token)  # the refresh token rotates: store the new one
 
+    # when the person signs out:
+    oauth.revoke(tokens.refresh_token)
+
 :class:`OAuth` is synchronous (``urllib3``), :class:`AsyncOAuth` is the same for ``asyncio`` (``httpx``, ``pip install "traderspost[async]"``).
 The requests carry no bearer token and follow **no redirect** (a token request holds a secret and is never repeated elsewhere); a failure to
 reach the server is an :class:`~traderspost.APIConnectionError` or :class:`~traderspost.APITimeoutError`, not an :class:`OAuthError`.
@@ -108,6 +111,7 @@ class Scope(str, Enum):
     WRITE_TRADING_LIVE = "write:trading:live"
     STREAM_MARKET = "stream:market"
     STREAM_TRADING = "stream:trading"
+    STREAM_EVENTS = "stream:events"
 
     def __str__(self) -> str:
         return self.value
@@ -115,7 +119,7 @@ class Scope(str, Enum):
     @classmethod
     def defaults(cls) -> List["Scope"]:
         """The scopes to ask for when the app has no reason to ask for more: everything except trading with real money, which an app asks for
-        on purpose with ``Scope.WRITE_TRADING_LIVE``."""
+        on purpose with ``Scope.WRITE_TRADING_LIVE``, and the app events stream, asked for with ``Scope.STREAM_EVENTS``."""
         return [cls.READ_ACCOUNT, cls.READ_TRADING, cls.WRITE_CONFIG, cls.WRITE_TRADING_PAPER, cls.STREAM_MARKET, cls.STREAM_TRADING]
 
 
@@ -124,10 +128,10 @@ def _join_scopes(scopes: Union[str, Sequence[Union[Scope, str]]]) -> str:
 
 
 class ClientAuthMethod(str, Enum):
-    """How a confidential app proves itself at the token endpoint."""
+    """How a confidential app proves itself at the token and revocation endpoints."""
 
     NONE = "none"  # a public app: it sends only its client id and relies on PKCE
-    CLIENT_SECRET_POST = "client_secret_post"  # client_id and client_secret in the body of the token request
+    CLIENT_SECRET_POST = "client_secret_post"  # client_id and client_secret in the body of the request
     CLIENT_SECRET_BASIC = "client_secret_basic"  # HTTP Basic: the form-encoded id and secret, joined by a colon, in Base64
 
     def __str__(self) -> str:
@@ -193,6 +197,7 @@ class OAuthMetadata:
     token_endpoint_auth_methods_supported: List[str] = field(default_factory=list)
     authorization_response_iss_parameter_supported: bool = False
     client_id_metadata_document_supported: bool = False
+    revocation_endpoint: str = ""
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "OAuthMetadata":
@@ -208,6 +213,7 @@ class OAuthMetadata:
             token_endpoint_auth_methods_supported=_strings(data.get("token_endpoint_auth_methods_supported")),
             authorization_response_iss_parameter_supported=data.get("authorization_response_iss_parameter_supported") is True,
             client_id_metadata_document_supported=data.get("client_id_metadata_document_supported") is True,
+            revocation_endpoint=_string(data.get("revocation_endpoint")),
         )
 
 
@@ -479,14 +485,15 @@ class OAuthConfig:
         client_id: The app: a registered id, or the https address of its client metadata document.
         client_secret: The secret of a confidential app, ``None`` for a public one. Keep it out of source control. Not shown by ``repr``.
         client_auth: How the secret is sent: the default is ``ClientAuthMethod.CLIENT_SECRET_POST`` with a secret, else ``NONE``.
-        base_url: The API address; the token and registration endpoints are found under it unless named below.
+        base_url: The API address; the token, registration and revocation endpoints are found under it unless named below.
         timeout: Seconds for one request (headers and body together), or a ``(connect, read)`` pair, at most 3600; zero, negative, ``None`` and non-finite values are refused.
         http_client: Sends the requests: a ``urllib3.PoolManager`` for :class:`OAuth`, an ``httpx.AsyncClient`` for :class:`AsyncOAuth`
             (proxies, certificates, a test double). It is never closed by the helpers. It follows no redirect, whatever its own setting.
         ca_bundle: A PEM file of certificate authorities to trust in addition to the system's (not together with ``http_client``).
-        authorization_endpoint: Overrides the sign-in page (``None`` leaves it derived; an empty string is refused); :meth:`with_metadata` sets the three endpoints from what the server said.
+        authorization_endpoint: Overrides the sign-in page (``None`` leaves it derived; an empty string is refused); :meth:`with_metadata` sets the four endpoints from what the server said.
         token_endpoint: Overrides ``{base_url}/oauth/token`` (``None`` leaves it derived; an empty string is refused).
         registration_endpoint: Overrides ``{base_url}/oauth/register`` (``None`` leaves it derived; an empty string is refused).
+        revocation_endpoint: Overrides ``{base_url}/oauth/revoke`` (``None`` leaves it derived; an empty string is refused).
     """
 
     client_id: str = ""
@@ -499,6 +506,7 @@ class OAuthConfig:
     authorization_endpoint: Optional[str] = None
     token_endpoint: Optional[str] = None
     registration_endpoint: Optional[str] = None
+    revocation_endpoint: Optional[str] = None
 
     def with_metadata(self, metadata: OAuthMetadata) -> "OAuthConfig":
         """The configuration with the endpoints the server announced (see :meth:`OAuth.discover`). Raises
@@ -510,6 +518,7 @@ class OAuthConfig:
                 authorization_endpoint=metadata.authorization_endpoint if metadata.authorization_endpoint else self.authorization_endpoint,
                 token_endpoint=metadata.token_endpoint if metadata.token_endpoint else self.token_endpoint,
                 registration_endpoint=metadata.registration_endpoint if metadata.registration_endpoint else self.registration_endpoint,
+                revocation_endpoint=metadata.revocation_endpoint if metadata.revocation_endpoint else self.revocation_endpoint,
             )
         )
 
@@ -590,6 +599,7 @@ def _checked(config: OAuthConfig) -> OAuthConfig:
         ("sign-in (authorization) address", config.authorization_endpoint),
         ("token endpoint", config.token_endpoint),
         ("registration endpoint", config.registration_endpoint),
+        ("revocation endpoint", config.revocation_endpoint),
     ):
         if url is not None:
             _require_https(url, what)
@@ -746,6 +756,16 @@ class _Core:
         return self._token_request(form)
 
     def _token_request(self, form: List[Tuple[str, str]]) -> Tuple[str, str, Dict[str, str], Optional[bytes]]:
+        return self._client_request(self._config.token_endpoint if self._config.token_endpoint is not None else self._base_url + "/oauth/token", form)
+
+    def _revoke_request(self, token: str) -> Tuple[str, str, Dict[str, str], Optional[bytes]]:
+        if not token:
+            raise InvalidArgumentError("A revoke needs the token.")
+
+        return self._client_request(self._config.revocation_endpoint if self._config.revocation_endpoint is not None else self._base_url + "/oauth/revoke", [("token", token)])
+
+    def _client_request(self, url: str, form: List[Tuple[str, str]]) -> Tuple[str, str, Dict[str, str], Optional[bytes]]:
+        """A form request that proves the client: to the token and to the revocation endpoint."""
         headers = {"Content-Type": "application/x-www-form-urlencoded"}
         client_id = self._config.client_id
 
@@ -758,11 +778,14 @@ class _Core:
         else:
             form = form + [("client_id", client_id)]
 
-        url = self._config.token_endpoint if self._config.token_endpoint is not None else self._base_url + "/oauth/token"
-
         return "POST", url, headers, urlencode(form).encode("ascii")
 
     # --- The answers ---
+
+    @staticmethod
+    def _done(status: int, reads_body: bool) -> bool:
+        """Whether the status is the whole answer: a 2xx whose body nobody needs is not read, whatever it is."""
+        return not reads_body and 200 <= status < 300
 
     @staticmethod
     def _json(host: str, status: int, headers: Mapping[str, str], body: bytes) -> Dict[str, Any]:
@@ -909,7 +932,7 @@ def _whole(begun: List[Any]) -> bool:
 
 class OAuth(_Core):
     """The sign-in of an app that acts for other people: it builds the authorization request, reads the redirect, trades the code for
-    tokens and renews them. It needs no token and no :class:`~traderspost.Client`: pass the access token it returns to ``Client(token)``.
+    tokens, renews them and revokes them. It needs no token and no :class:`~traderspost.Client`: pass the access token it returns to ``Client(token)``.
     It is safe to share between threads; close it (or use it as a context manager) when done.
 
     Raises :class:`~traderspost.ConfigurationError` for a base URL or endpoint that is not ``https`` (``http`` only for ``localhost``,
@@ -974,7 +997,15 @@ class OAuth(_Core):
 
         return self._tokens(answer, status, refresh_token)
 
-    def _call(self, method: str, url: str, extra_headers: Dict[str, str], body: Optional[bytes]) -> Tuple[int, Dict[str, Any]]:
+    def revoke(self, token: str) -> None:
+        """Ends a token, as an app does when the person signs out. Give it the refresh token: that ends the whole grant, its access tokens
+        and open streams too. An access token ends alone, and the refresh token keeps working.
+
+        A token that has expired, was already revoked or is not known is no error, so after an error that left no answer it is safe to
+        call again."""
+        self._call(*self._revoke_request(token), reads_body=False)
+
+    def _call(self, method: str, url: str, extra_headers: Dict[str, str], body: Optional[bytes], reads_body: bool = True) -> Tuple[int, Dict[str, Any]]:
         headers = {"Accept": "application/json", "User-Agent": f"traderspost-python/{VERSION}", **extra_headers}
         timeout = self._config.timeout
         assert timeout is not None  # the constructor refuses a configuration without one
@@ -985,7 +1016,7 @@ class OAuth(_Core):
         begun: List[Any] = []
 
         try:
-            status, answered, data = self._exchange(method, url, headers, body, timeout, deadline, begun)
+            status, answered, data = self._exchange(method, url, headers, body, timeout, deadline, begun, reads_body)
         except _TRANSPORT_ERRORS as error:
             if _whole(begun):
                 status, answered, data = begun[0], begun[1], b"".join(begun[2])[: _BODY_LIMIT + 1]
@@ -995,9 +1026,11 @@ class OAuth(_Core):
         if failure is not None:
             raise failure  # outside the handler: the error is not chained, and the request (a secret) it may hold stays out of the trace
 
-        return status, self._json(_origin(url), status, answered, data)
+        return status, {} if self._done(status, reads_body) else self._json(_origin(url), status, answered, data)
 
-    def _exchange(self, method: str, url: str, headers: Dict[str, str], body: Optional[bytes], timeout: Timeout, deadline: Optional[float], begun: List[Any]) -> Tuple[int, Dict[str, str], bytes]:
+    def _exchange(
+        self, method: str, url: str, headers: Dict[str, str], body: Optional[bytes], timeout: Timeout, deadline: Optional[float], begun: List[Any], reads_body: bool
+    ) -> Tuple[int, Dict[str, str], bytes]:
         if isinstance(timeout, (int, float)):
             wait = urllib3.Timeout(total=float(timeout))
         else:
@@ -1007,7 +1040,9 @@ class OAuth(_Core):
             response = self._pool.request(method, url, body=body, headers=headers, redirect=False, retries=False, timeout=wait, preload_content=False)
 
         try:
-            if isinstance(response, urllib3.response.BaseHTTPResponse):
+            if self._done(int(response.status), reads_body):
+                data = b""
+            elif isinstance(response, urllib3.response.BaseHTTPResponse):
                 _drop_identity(response)
                 begun[:] = [int(response.status), _headers_of(response.headers), []]
 
@@ -1083,7 +1118,11 @@ class AsyncOAuth(_Core):
 
         return self._tokens(answer, status, refresh_token)
 
-    async def _call(self, method: str, url: str, extra_headers: Dict[str, str], body: Optional[bytes]) -> Tuple[int, Dict[str, Any]]:
+    async def revoke(self, token: str) -> None:
+        """Like :meth:`OAuth.revoke`."""
+        await self._call(*self._revoke_request(token), reads_body=False)
+
+    async def _call(self, method: str, url: str, extra_headers: Dict[str, str], body: Optional[bytes], reads_body: bool = True) -> Tuple[int, Dict[str, Any]]:
         headers = {"Accept": "application/json", "User-Agent": f"traderspost-python/{VERSION}", **extra_headers}
         timeout = self._config.timeout
 
@@ -1093,6 +1132,9 @@ class AsyncOAuth(_Core):
                 size = 0
 
                 begun[:] = [int(answer.status_code), _headers_of(answer.headers), chunks]
+
+                if self._done(int(answer.status_code), reads_body):
+                    return int(answer.status_code), _headers_of(answer.headers), b""
 
                 try:
                     async for chunk in answer.aiter_bytes():
@@ -1128,4 +1170,4 @@ class AsyncOAuth(_Core):
         if failure is not None:
             raise failure  # outside the handler: the error is not chained, and the request (a secret) it may hold stays out of the trace
 
-        return status, self._json(_origin(url), status, answered, data)
+        return status, {} if self._done(status, reads_body) else self._json(_origin(url), status, answered, data)

@@ -240,6 +240,7 @@ class PureHelpersTest(unittest.TestCase):
             OAuthConfig(base_url="ftp://127.0.0.1"),
             OAuthConfig(token_endpoint="http://api.example/oauth/token"),
             OAuthConfig(registration_endpoint="http://api.example/oauth/register"),
+            OAuthConfig(revocation_endpoint="http://api.example/oauth/revoke"),
             OAuthConfig(authorization_endpoint="http://api.example/oauth/authorize"),
             OAuthConfig(token_endpoint="https://api.example/oauth/token#f"),
             OAuthConfig(registration_endpoint="https://api.example/oauth/register#"),
@@ -271,6 +272,7 @@ class PureHelpersTest(unittest.TestCase):
             OAuthMetadata(authorization_endpoint="http://app.example/authorize"),
             OAuthMetadata(token_endpoint="http://api.example/oauth/token"),
             OAuthMetadata(registration_endpoint="ftp://api.example/register"),
+            OAuthMetadata(revocation_endpoint="http://api.example/oauth/revoke"),
         ):
             with self.subTest(metadata), self.assertRaises(ConfigurationError):
                 OAuthConfig(client_id="a").with_metadata(metadata)
@@ -573,6 +575,7 @@ class SyncOAuthTest(OAuthTestCase):
             lambda: helpers.exchange("c", "", verifier),
             lambda: helpers.exchange("c", REDIRECT, "short"),
             lambda: helpers.refresh(""),
+            lambda: helpers.revoke(""),
             lambda: helpers.register(None, []),
             lambda: helpers.register(None, [REDIRECT], "client_secret_basic"),
         ):
@@ -580,6 +583,24 @@ class SyncOAuthTest(OAuthTestCase):
                 call()
 
         self.assertEqual([], server.requests)
+
+    def test_a_revoke_needs_no_body_in_the_answer_and_goes_to_the_announced_endpoint(self) -> None:
+        server = self.serve(reply="")
+        config = OAuthConfig(base_url=server.url, client_id="app-1")
+        metadata = OAuthMetadata.from_dict({"revocation_endpoint": server.url + "/elsewhere"})
+
+        for path, reply, configured in (("/oauth/revoke", "", config), ("/elsewhere", "not json", config.with_metadata(metadata))):
+            with self.subTest(path), OAuth(configured) as helpers:
+                server.reply = reply
+                helpers.revoke("r1")
+                self.assertEqual((path, "token=r1&client_id=app-1"), (server.last["path"], server.last["body"]))
+
+        redirecting = self.serve(307, "", {"Location": server.url + "/oauth/revoke"})
+
+        with self.assertRaises(OAuthError) as raised:
+            self.oauth(redirecting, client_id="app-1").revoke("r1")
+
+        self.assertEqual(("bad_response", 307, 2), (raised.exception.code, raised.exception.status, len(server.requests)))
 
     def test_discovery_and_registration_read_and_send_what_the_standards_say(self) -> None:
         server = self.serve()
@@ -832,12 +853,18 @@ class RoundTwoTest(OAuthTestCase):
         )
 
     def test_a_blank_field_of_the_discovery_document_keeps_the_endpoint_you_set(self) -> None:
-        config = OAuthConfig(client_id="a", token_endpoint="https://mine.example/token", authorization_endpoint="https://mine.example/authorize", registration_endpoint="https://mine.example/register")
+        config = OAuthConfig(
+            client_id="a",
+            token_endpoint="https://mine.example/token",
+            authorization_endpoint="https://mine.example/authorize",
+            registration_endpoint="https://mine.example/register",
+            revocation_endpoint="https://mine.example/revoke",
+        )
         merged = config.with_metadata(OAuthMetadata(token_endpoint="", authorization_endpoint="https://theirs.example/authorize"))
 
         self.assertEqual(
-            ("https://mine.example/token", "https://theirs.example/authorize", "https://mine.example/register"),
-            (merged.token_endpoint, merged.authorization_endpoint, merged.registration_endpoint),
+            ("https://mine.example/token", "https://theirs.example/authorize", "https://mine.example/register", "https://mine.example/revoke"),
+            (merged.token_endpoint, merged.authorization_endpoint, merged.registration_endpoint, merged.revocation_endpoint),
         )
 
     def test_a_missing_refresh_token_or_code_is_an_invalid_argument_before_anything_is_sent(self) -> None:
@@ -885,6 +912,13 @@ class AsyncOAuthTest(unittest.IsolatedAsyncioTestCase):
             renewed = await helpers.refresh("r1", [Scope.READ_ACCOUNT])
             self.assertEqual("read:account", server.form["scope"])
             self.assertEqual("a1", renewed.access_token)
+
+            server.reply = ""
+            await helpers.revoke("r2")
+            self.assertEqual(("/oauth/revoke", "token=r2"), (server.last["path"], server.last["body"]))
+
+            with self.assertRaises(InvalidArgumentError):
+                await helpers.revoke("")
 
     async def test_errors_and_no_redirects(self) -> None:
         refusing = self.serve(429, '{"error":"temporarily_unavailable"}', {"Retry-After": "3"})

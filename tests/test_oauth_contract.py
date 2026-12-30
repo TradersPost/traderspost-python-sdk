@@ -105,6 +105,31 @@ class OAuthContractTest(unittest.TestCase):
 
             self.assertEqual(("invalid_grant", 400), (raised.exception.code, raised.exception.status))
 
+    def test_revoking_a_refresh_token_ends_its_grant(self) -> None:
+        helpers = self.oauth(client_id="contract-public")
+        token = helpers.refresh("contract-rot-python-revoke.0").refresh_token
+
+        for _ in range(2):  # the second call is the one an app makes that got no answer to the first
+            helpers.revoke(token)
+
+        self.assertEqual(["token=contract-rot-python-revoke.1&client_id=contract-public"] * 2, bodies_to("/oauth/revoke"))
+
+        for name, call in (("a renewal after the revoke", lambda: helpers.refresh(token)), ("a token of another client", lambda: helpers.revoke("contract-other-client"))):
+            with self.subTest(name), self.assertRaises(OAuthError) as raised:
+                call()
+
+            self.assertEqual(("invalid_grant", 400), (raised.exception.code, raised.exception.status))
+
+    def test_a_confidential_app_revokes_with_its_secret(self) -> None:
+        for method in (ClientAuthMethod.CLIENT_SECRET_POST, ClientAuthMethod.CLIENT_SECRET_BASIC):
+            with self.subTest(method=method.value):
+                self.oauth(client_id="contract-confidential", client_secret="contract-secret", client_auth=method).revoke("contract-refresh")
+
+                with self.assertRaises(OAuthError) as raised:
+                    self.oauth(client_id="contract-confidential", client_secret="wrong", client_auth=method).revoke("contract-refresh")
+
+                self.assertEqual(("invalid_client", 401), (raised.exception.code, raised.exception.status))
+
     def test_registering_an_app_and_reading_the_protected_resource(self) -> None:
         helpers = self.oauth()
         public = helpers.register("My app", [REDIRECT])

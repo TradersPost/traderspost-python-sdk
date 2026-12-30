@@ -2,6 +2,7 @@
 
 # import apis into api package
 from traderspost._generated.api.account_api import AccountApi
+from traderspost._generated.api.bars_api import BarsApi
 from traderspost._generated.api.brokers_api import BrokersApi
 from traderspost._generated.api.connection_accounts_api import ConnectionAccountsApi
 from traderspost._generated.api.connections_api import ConnectionsApi

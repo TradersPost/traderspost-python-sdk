@@ -13,17 +13,21 @@ import sys
 import threading
 import time
 import unittest
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 from unittest import mock
 
-from fakes import FakeClock, FakeGateway, FakeSocket, order, quote, real_frame, shared_frames
+from fakes import FakeClock, FakeGateway, FakeSocket, bar, order, quote, real_frame, shared_frames
 from tls import OPENSSL, Authority, tolerate_refused_handshakes
 
 from traderspost import APIConnectionError, ApiError, AsyncClient, AuthenticationError, Client, ConfigurationError, InvalidArgumentError, RateLimitError, ServerError
 from traderspost import StreamClosedError, StreamFatalError, StreamReplacedError, StreamSubscriptionRefusedError, ValidationFailedError
+from traderspost.models import Bar, BarTimeframe
 from traderspost.stream_messages import (
     AccountStatus,
+    AppEvent,
+    BarUpdate,
     ErrorMessage,
     Goodbye,
     Hello,
@@ -31,6 +35,7 @@ from traderspost.stream_messages import (
     OrderEvent,
     OrderUpdate,
     PositionUpdate,
+    StreamBar,
     StreamOrder,
     StreamPosition,
     QuoteUpdate,
@@ -278,6 +283,43 @@ class StreamTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("AAPL", update.data.symbol)
         self.assertEqual("realtime", update.data.status)
         self.assertEqual("massive", update.source.source)
+
+    async def test_a_quote_carries_its_instrument_values_and_account_conversion_or_none(self) -> None:
+        await self.run_stream(self.stream())
+        socket = await self.greet()
+        full = quote("EUR/USD")
+        full["data"].update(point_value="21", min_move="0.00001", base_min_move="0.5", account_conversion={"position_value": "1.11", "gain": "2.22", "loss": "3.33"})
+        none = quote("EUR/USD")
+        none["data"].update(point_value=None, min_move=None, base_min_move=None, account_conversion=None)
+        socket.push(full)
+        socket.push(none)
+        await self.clock.settle()
+
+        first, second = (update.data for update in self.kinds(QuoteUpdate))
+        self.assertEqual(("21", "0.00001", "0.5"), (first.point_value, first.min_move, first.base_min_move))
+        self.assertEqual({"position_value": "1.11", "gain": "2.22", "loss": "3.33"}, first.account_conversion)
+        self.assertEqual((None, None, None, None), (second.point_value, second.min_move, second.base_min_move, second.account_conversion))
+
+    def test_a_position_snapshot_keeps_every_field_under_its_own_name(self) -> None:
+        full = {
+            "symbol": "ESZ7", "asset_class": "futures", "side": "long", "quantity": "1", "average_entry_price": "2", "unrealized_pl": "3", "market_value": "4", "current_price": "5",
+            "cost_basis": "6", "lastday_price": "7", "unrealized_intraday_pl": "8", "value_currency": "CHF", "point_value": "9", "min_move": "10", "asset_id": "asset-11",
+            "ticker_id": "ticker-12", "underlying_symbol": "ES", "strike_price": "13", "option_type": "call", "expiration_date": "2027-03-19",
+        }
+        new = ('cost_basis', 'lastday_price', 'unrealized_intraday_pl', 'value_currency', 'point_value', 'min_move', 'asset_id', 'ticker_id', 'unrealized_pl', 'market_value')
+        null = {**full, **dict.fromkeys(new)}
+        absent = {key: value for key, value in full.items() if key not in new}
+        header = {
+            "type": "snapshot", "ts": "2027-01-01T00:00:00Z", "subscription_id": "sub_1", "connection_account_id": "acc", "mode": "paper", "broker_slug": "alpaca",
+            "platform_broker_slug": "alpaca", "stream": "positions", "seq": 9, "as_of": "2027-01-01T00:00:00Z", "reason": "subscribe", "part": 1, "parts": 1,
+        }
+        snapshot = parse_message({**header, "data": [full, null, absent]})
+
+        assert isinstance(snapshot, Snapshot)
+        first, second, third = snapshot.data
+        self.assertEqual(full, first.model_dump(mode="json"))
+        for position in (second, third):
+            self.assertEqual(dict.fromkeys(new), {key: getattr(position, key) for key in new})
 
     def refusal(self, command_id: str, code: str = "not_found") -> Dict[str, Any]:
         return {"type": "error", "ts": self.clock.iso(0), "id": command_id, "code": code, "message": "Unknown account."}
@@ -2080,6 +2122,13 @@ def facts_of(message: Any) -> Dict[str, Any]:
         }
     if isinstance(message, QuoteUpdate):
         return {"type": "quote", "symbol": message.data.symbol, "bid": message.data.bid, "ask": message.data.ask, "broker_slug": message.source.broker_slug}
+    if isinstance(message, BarUpdate):
+        data = message.data
+        return {
+            "type": "bar", "symbol": data.symbol, "timeframe": data.timeframe, "session": data.session, "time": data.time.isoformat().replace("+00:00", "Z"),
+            "open": data.open, "high": data.high, "low": data.low, "close": data.close, "volume": data.volume, "closed": data.closed,
+            "broker_slug": message.source.broker_slug,
+        }
     if isinstance(message, AccountStatus):
         return {"type": "account.status", "state": message.state, "channel": message.channel}
     if isinstance(message, ErrorMessage):
@@ -2128,6 +2177,94 @@ class QuotesWithoutSymbolsTest(unittest.TestCase):
                 make()
 
 
+class BarsTest(unittest.IsolatedAsyncioTestCase):
+    setUp = StreamTest.setUp
+    stream = StreamTest.stream
+    run_stream = StreamTest.run_stream
+    greet = StreamTest.greet
+    kinds = StreamTest.kinds
+    cancel = staticmethod(StreamTest.cancel)
+
+    async def test_bars_are_subscribed_to_with_their_timeframe_and_session_again_after_a_reconnect(self) -> None:
+        await self.run_stream(self.stream(Subscription.bars("AAPL", BarTimeframe.ENUM_1M, session="extended", accounts=["a1"])))
+        first = await self.greet()
+        first.end(1006)
+        await self.clock.advance(5)
+        second = await self.greet(1)
+
+        command = {"op": "subscribe", "id": "s1", "channels": ["bars"], "symbols": ["AAPL"], "accounts": ["a1"], "timeframe": "1m", "session": "extended"}
+        self.assertEqual([command], first.ops("subscribe"))
+        self.assertEqual([command], second.ops("subscribe"))
+
+    async def test_a_running_stream_takes_bars_as_keywords(self) -> None:
+        stream = self.stream()
+        await self.run_stream(stream)
+        socket = await self.greet()
+        made = await stream.subscribe(channels=["quotes", "bars"], symbols="AAPL", timeframe="5m")
+
+        self.assertEqual({"op": "subscribe", "id": "s2", "channels": ["quotes", "bars"], "symbols": ["AAPL"], "timeframe": "5m"}, socket.sent[-1])
+        self.assertEqual("5m", made.timeframe)
+
+        with self.assertRaisesRegex(InvalidArgumentError, "not both"):
+            await stream.subscribe(made, timeframe="1m")
+
+    def test_a_bars_subscription_needs_symbols_and_a_timeframe(self) -> None:
+        with self.assertRaisesRegex(InvalidArgumentError, "A bars subscription needs symbols"):
+            Subscription.bars([], "1m")
+        for make in (lambda: Subscription.bars("AAPL", ""), lambda: Subscription.of("bars", symbols="AAPL")):
+            with self.assertRaisesRegex(InvalidArgumentError, "A bars subscription needs a timeframe"):
+                make()
+        with self.assertRaisesRegex(InvalidArgumentError, "timeframe is a string"):
+            Subscription.bars("AAPL", 5)  # type: ignore[arg-type]
+
+    def test_only_a_bars_subscription_sends_a_timeframe(self) -> None:
+        self.assertEqual({"op", "id", "channels", "symbols"}, set(Subscription.of("quotes", symbols="AAPL", timeframe="1m", session="regular").command("s1")))
+
+    def test_a_bar_is_the_rest_bar_with_its_series(self) -> None:
+        frame = bar(timeframe="7m", session="overnight")
+        update = parse_message(frame)
+        assert isinstance(update, BarUpdate)
+
+        self.assertIsInstance(update.data, Bar)
+        self.assertEqual(datetime(2027, 1, 4, 15, 4, tzinfo=timezone.utc), update.data.time)
+        self.assertEqual(("189.10", "189.40", "189.00", "189.20", None), (update.data.open, update.data.high, update.data.low, update.data.close, update.data.volume))
+        self.assertEqual(("AAPL", "7m", "overnight", False), (update.data.symbol, update.data.timeframe, update.data.session, update.data.closed))
+        self.assertEqual(frame["data"], json.loads(update.data.to_json()))
+        self.assertEqual(update.data, StreamBar.from_dict(update.data.to_dict()))
+        self.assertIsInstance(parse_message({**frame, "data": {"symbol": "AAPL"}}), Unknown)
+
+    async def held(self, size: int, *frames: Dict[str, Any]) -> List[Any]:
+        """What a stream whose reader waits delivers first, of a queue of ``size``: the closes of the bars, in order."""
+        self.gateway = FakeGateway(self.clock)
+        stream = self.stream(queue_size=size)
+        await stream.start()
+        socket = await self.greet()
+        await stream.__anext__()  # the hello
+
+        for frame in frames:
+            socket.push(frame)
+        await self.clock.settle()
+        closes = [message.data.close for message in [await stream.__anext__() for _ in range(size)] if isinstance(message, BarUpdate)]
+        await stream.close()
+
+        return closes
+
+    async def test_an_unread_forming_bar_is_dropped_only_for_a_newer_state_of_the_same_bar(self) -> None:
+        self.assertEqual(["2", "3"], await self.held(2, bar("15:04", "1"), bar("15:05", "2"), bar("15:04", "3", True)))
+        self.assertEqual(["2", "3"], await self.held(2, bar("15:04", "1"), bar("15:04", "2"), bar("15:05", "3")))
+
+        for case, kept, later in (
+            ("closed", bar(close="1", closed=True), bar(close="2", closed=True)),
+            ("time", bar("15:04", "1"), bar("15:05", "2")),
+            ("timeframe", bar(close="1"), bar(close="2", timeframe="5m")),
+            ("session", bar(close="1"), bar(close="2", session="extended")),
+            ("source", bar(close="1"), {**bar(close="2"), "source": {"source": "traderspost"}}),
+            ("subscription", bar(close="1"), {**bar(close="2"), "subscriptions": ["sub_2"]}),
+        ):
+            with self.subTest(case):
+                self.assertEqual(["1"], await self.held(1, kept, later))
+
+
 @unittest.skipUnless(WEBSOCKETS, "websockets is not installed")
 class CloseOfASilentPeerTest(unittest.IsolatedAsyncioTestCase):
     async def test_closing_a_connection_whose_peer_never_answers_does_not_wait_ten_seconds(self) -> None:
@@ -2170,6 +2307,78 @@ class RetryAfterDateTest(unittest.IsolatedAsyncioTestCase):
             await websockets_connect()(f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}/stream/market", "traderspost.v1", "ticket-1")
 
         self.assertTrue(60 < (refused.exception.retry_after or 0) <= 121, refused.exception.retry_after)
+
+
+def _app_event(kind: str, stream: str, event: str, data: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "type": kind, "ts": "2026-01-02T15:04:05.482Z", "subscriptions": ["s1"], "stream": stream, "event": event,
+        "event_id": "01948a2e-7c31-7d5a-9b64-2f1e8c0a9d37", "account_id": "0b9f3c1e-2a54-4c6d-8f10-7a3e5d9c4b21",
+        "occurred_at": "2026-01-02T15:04:05Z", "data": data,
+    }
+
+
+TRADE_EVENT = _app_event("trade", "trades", "submitted", {
+    "id": "8c2f1f4e-6a1d-4b7a-9a43-0f6b9d2c7e15", "subscription_id": "5d1a7c93-0b8e-4a26-b7f4-6e3c9d02a148",
+    "strategy_id": "2e7b4a90-1c35-4f82-9d6a-b08c5e13f7a2", "status": "submitted",
+})
+SIGNAL_EVENT = _app_event("signal", "signals", "created", {"id": "8c2f1f4e-6a1d-4b7a-9a43-0f6b9d2c7e15", "webhook_id": "2e7b4a90-1c35-4f82-9d6a-b08c5e13f7a2"})
+
+
+class AppEventTest(unittest.IsolatedAsyncioTestCase):
+    def test_signal_trade_and_a_kind_added_later_are_app_events(self) -> None:
+        later = _app_event("strategy", "strategies", "paused", {"id": "x", "new_key": {"a": 1}})
+
+        for frame in (SIGNAL_EVENT, TRADE_EVENT, later):
+            with self.subTest(type=frame["type"]):
+                message = parse_message(frame)
+
+                assert isinstance(message, AppEvent)
+                for key in ("type", "stream", "event", "event_id", "account_id", "data", "subscriptions"):
+                    self.assertEqual(frame[key], getattr(message, key))
+                self.assertEqual("2026-01-02T15:04:05+00:00", message.occurred_at.isoformat())
+
+    def test_a_frame_without_the_shape_of_an_app_event_stays_unknown(self) -> None:
+        for key in ("type", "stream", "event", "event_id", "account_id", "occurred_at", "data"):
+            with self.subTest(missing=key):
+                self.assertIsInstance(parse_message({name: value for name, value in TRADE_EVENT.items() if name != key}), Unknown)
+
+        self.assertIsInstance(parse_message({**TRADE_EVENT, "data": []}), Unknown)
+
+    def test_the_subscription_names_its_channels_and_no_accounts(self) -> None:
+        self.assertEqual({"op": "subscribe", "id": "s1", "channels": ["signals", "trades"]}, Subscription.app_events().command("s1"))
+        self.assertEqual({"op": "subscribe", "id": "s1", "channels": ["strategies"]}, Subscription.app_events("strategies").command("s1"))
+        self.assertEqual(Subscription.app_events(), Subscription.of(channels=["signals", "trades"]))
+
+    async def test_the_events_stream_connects_with_the_events_ticket_and_yields_the_event(self) -> None:
+        clock = FakeClock()
+        gateway = FakeGateway(clock, "events")
+        stream = Stream("events", Subscription.app_events(), open_session=gateway.open_session, connect=gateway.connect, clock=clock)
+        await stream.start()
+        await clock.settle()
+        socket = gateway.sockets[0]
+        socket.push(gateway.hello())
+        socket.push(TRADE_EVENT)
+
+        self.assertIsInstance(await stream.__anext__(), Hello)
+        message = await stream.__anext__()
+        await stream.close()
+
+        assert isinstance(message, AppEvent)
+        self.assertEqual("submitted", message.event)
+        self.assertEqual([("wss://stream.test/events", "traderspost.v1", "ticket-1")], gateway.connects)
+        self.assertEqual([Subscription.app_events().command("s1")], socket.ops("subscribe"))
+
+    async def test_a_session_with_no_events_endpoint_says_which_scope_is_needed(self) -> None:
+        clock = FakeClock()
+        gateway = FakeGateway(clock)
+        stream = Stream("events", Subscription.app_events(), open_session=gateway.open_session, connect=gateway.connect, clock=clock)
+
+        with self.assertRaises(StreamFatalError) as raised:
+            async with stream:
+                await stream.__anext__()
+
+        self.assertIn("stream:events", str(raised.exception))
+        self.assertEqual([], gateway.connects)
 
 
 if __name__ == "__main__":

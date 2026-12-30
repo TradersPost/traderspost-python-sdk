@@ -167,6 +167,19 @@ def quote(symbol: str = "AAPL", bid: str = "10.5") -> Dict[str, Any]:
     }
 
 
+def bar(time: str = "15:04", close: str = "189.20", closed: bool = False, **data: Any) -> Dict[str, Any]:
+    return {
+        "type": "bar",
+        "ts": "2027-01-04T15:04:06Z",
+        "subscriptions": ["sub_1"],
+        "source": {"source": "massive"},
+        "data": {
+            "symbol": "AAPL", "timeframe": "1m", "session": "regular", "time": f"2027-01-04T{time}:00Z",
+            "open": "189.10", "high": "189.40", "low": "189.00", "close": close, "volume": None, "closed": closed, **data,
+        },
+    }
+
+
 def shared_frames() -> List[Dict[str, Any]]:
     """The real gateway frames every SDK is tested against (``real_frames.json``, the same file in each, from ``contract/real-frames.json``):
     each entry has the ``frame``, its ``endpoint`` and the facts every SDK asserts about it (``expect``)."""

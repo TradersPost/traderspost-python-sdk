@@ -14,10 +14,13 @@ from typing import Annotated, Any, Dict, List, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, ValidationError, WrapValidator, field_validator, Field
 from pydantic_core.core_schema import ValidationInfo
+from typing_extensions import Self
 
 from traderspost._enums import tolerant
 from traderspost.models import (
     AssetClass,
+    Bar,
+    BarTimeframe,
     OptionType,
     OrderClass,
     OrderInstruction,
@@ -35,6 +38,8 @@ __all__ = [
     "AccessChanged",
     "AccessRemoved",
     "AccountStatus",
+    "AppEvent",
+    "BarUpdate",
     "ErrorMessage",
     "FailureReason",
     "Fill",
@@ -53,6 +58,7 @@ __all__ = [
     "Snapshot",
     "SourceStatus",
     "StreamAccount",
+    "StreamBar",
     "StreamLimits",
     "StreamOrder",
     "StreamPosition",
@@ -141,6 +147,7 @@ def _readable(value: Any, handler: Any) -> Any:
 
 # When a session ends: ``None`` when the gateway said nothing readable, so the rest of the message is still read.
 _Expiry = Annotated[Optional[datetime], WrapValidator(_readable)]
+_Time = _Expiry  # any time that may be unreadable without losing the message
 
 
 class Hello(_Model):
@@ -227,10 +234,15 @@ class Quote(_Model):
     quoted_at: Optional[datetime] = None
     status: QuoteStatus
     source: Optional[str] = None
+    point_value: Optional[str] = None
+    min_move: Optional[str] = None
+    base_min_move: Optional[str] = None
+    #: For a forex pair, ``position_value``, ``gain`` and ``loss`` into the account's currency, when the broker sends them.
+    account_conversion: Optional[Dict[str, Optional[str]]] = None
 
 
 class QuoteSource(_Model):
-    """Where a quote came from: an account (``connection_account_id``...) or a market data source (``source``)."""
+    """Where a quote or a bar came from: an account (``connection_account_id``...) or a market data source (``source``)."""
 
     connection_account_id: Optional[str] = None
     mode: Optional[TradingMode] = None
@@ -249,6 +261,38 @@ class QuoteUpdate(_Model):
     data: Quote
 
 
+class StreamBar(Bar):
+    """A bar of the stream: the ``Bar`` that ``client.bars.list()`` returns, with the series it belongs to and whether it is over."""
+
+    model_config = ConfigDict(extra="allow", frozen=True)
+
+    symbol: str
+    timeframe: BarTimeframe
+    #: The hours the series covers: ``regular`` or ``extended`` for stocks, ``continuous`` for every other market.
+    session: str
+    #: False while the bar is forming.
+    closed: bool
+
+    @classmethod
+    def from_dict(cls, obj: Optional[Dict[str, Any]]) -> Optional[Self]:
+        """Create an instance from a dict (the one of ``Bar`` reads only the members of a ``Bar``)."""
+        return None if obj is None else cls.model_validate(obj)
+
+
+class BarUpdate(_Model):
+    """A candlestick bar, forming or closed, on the market endpoint. It is the whole bar: replace the one you hold with the same ``data.time``.
+
+    A closed bar can be sent again, corrected. Bars missed while disconnected are not sent again: read them with ``client.bars`` after a
+    :class:`Reconnecting`, once the new :class:`Subscribed` is there.
+    """
+
+    type: str = "bar"
+    ts: Optional[datetime] = None
+    subscriptions: List[str] = []
+    source: QuoteSource
+    data: StreamBar
+
+
 class Fill(_Model):
     execution_id: Optional[str] = None
     quantity: str
@@ -256,7 +300,7 @@ class Fill(_Model):
 
 
 class StreamOrder(_Model):
-    """An order, as REST shows it. Decimals and times are strings."""
+    """An order, as REST shows it. Decimals are strings; times are ``datetime``, and one that cannot be read is None."""
 
     id: Optional[str] = None
     symbol: str
@@ -289,13 +333,13 @@ class StreamOrder(_Model):
     parent_order_id: Optional[str] = None
     replaces: Optional[str] = None
     replaced_by: Optional[str] = None
-    created_at: Optional[str] = None
-    submitted_at: Optional[str] = None
-    filled_at: Optional[str] = None
-    expired_at: Optional[str] = None
-    canceled_at: Optional[str] = None
-    failed_at: Optional[str] = None
-    replaced_at: Optional[str] = None
+    created_at: _Time = None
+    submitted_at: _Time = None
+    filled_at: _Time = None
+    expired_at: _Time = None
+    canceled_at: _Time = None
+    failed_at: _Time = None
+    replaced_at: _Time = None
     legs: List[Dict[str, Any]] = []
 
 
@@ -308,6 +352,14 @@ class StreamPosition(_Model):
     current_price: Optional[str] = None
     unrealized_pl: Optional[str] = None
     market_value: Optional[str] = None
+    cost_basis: Optional[str] = None
+    lastday_price: Optional[str] = None
+    unrealized_intraday_pl: Optional[str] = None
+    value_currency: Optional[str] = None
+    point_value: Optional[str] = None
+    min_move: Optional[str] = None
+    asset_id: Optional[str] = None
+    ticker_id: Optional[str] = None
     underlying_symbol: Optional[str] = None
     strike_price: Optional[str] = None
     option_type: Optional[OptionType] = None
@@ -397,6 +449,24 @@ class SourceStatus(_Model):
     since: Optional[datetime] = None
 
 
+class AppEvent(_Model):
+    """Something happened on your TradersPost account, on the events endpoint: a ``signal`` on ``signals``, a ``trade`` on ``trades``.
+
+    ``type``, ``event`` and ``data`` are open: new kinds are added over time. ``data`` carries the ids to read the object with from the REST
+    API. There is no replay, and an event can arrive twice: drop a repeat by its ``event_id``.
+    """
+
+    type: str
+    ts: Optional[datetime] = None
+    subscriptions: List[str] = []
+    stream: str
+    event: str
+    event_id: str
+    account_id: str
+    occurred_at: datetime
+    data: Dict[str, Any]
+
+
 class AccessRemoved(_Model):
     connection_account_id: str
     mode: TradingMode
@@ -477,9 +547,11 @@ Message = Union[
     Reauthorized,
     Pong,
     QuoteUpdate,
+    BarUpdate,
     OrderUpdate,
     PositionUpdate,
     Snapshot,
+    AppEvent,
     AccountStatus,
     SourceStatus,
     AccessChanged,
@@ -497,6 +569,7 @@ _TYPES: Dict[str, type[_Model]] = {
     "reauthorized": Reauthorized,
     "pong": Pong,
     "quote": QuoteUpdate,
+    "bar": BarUpdate,
     "order": OrderUpdate,
     "position": PositionUpdate,
     "snapshot": Snapshot,
@@ -509,12 +582,11 @@ _TYPES: Dict[str, type[_Model]] = {
 
 
 def parse_message(raw: Dict[str, Any]) -> Message:
-    """The typed message of a JSON object; :class:`Unknown` when the type is not known or the message does not read as its type."""
-    kind = raw.get("type")
-    model = _TYPES.get(kind) if isinstance(kind, str) else None
+    """The typed message of a JSON object; :class:`Unknown` when the type is not known or the message does not read as its type.
 
-    if model is None:
-        return Unknown(type=str(kind), raw=raw)
+    A type no other message claims is an :class:`AppEvent` when it has the shape of one, so a new kind of event needs no new version."""
+    kind = raw.get("type")
+    model = (_TYPES.get(kind) if isinstance(kind, str) else None) or AppEvent
 
     try:
         return model.model_validate(raw)  # type: ignore[return-value]

@@ -53,7 +53,7 @@ _KEY_TEXT = re.compile(r"[\x20-\x7e]*")  # an idempotency key is a header value:
 # it, and with it the token.
 _UNSENDABLE = re.compile(r"[^\x20-\x7e]")
 T = TypeVar("T")
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 DEFAULT_BASE_URL = "https://api.traderspost.io"
 DEFAULT_TIMEOUT = 30.0
 _MAX_TIMEOUT = 1_000_000.0  # a longer wait overflows the socket's and poll()'s limits, which would fail or time out at once
@@ -1150,7 +1150,7 @@ class Client(Operations):
 
     def stream(
         self,
-        endpoint: Literal["market", "trading"],
+        endpoint: Literal["market", "trading", "events"],
         subscriptions: Union[Subscription, Sequence[Subscription]],
         *,
         connect: Optional[ConnectFactory] = None,
@@ -1302,7 +1302,7 @@ class AsyncClient(AsyncOperations):
 
     def stream(
         self,
-        endpoint: Literal["market", "trading"],
+        endpoint: Literal["market", "trading", "events"],
         subscriptions: Union[Subscription, Sequence[Subscription]],
         *,
         connect: Optional[ConnectFactory] = None,
@@ -1311,7 +1311,7 @@ class AsyncClient(AsyncOperations):
         reconnect_on_replaced: bool = False,
         gateway_url: Optional[str] = None,
     ) -> Stream:
-        """A real-time stream of ``"market"`` (quotes) or ``"trading"`` (orders and positions) messages: ``async with client.stream(...) as stream``.
+        """A real-time stream of ``"market"`` (quotes and bars), ``"trading"`` (orders and positions) or ``"events"`` (app events) messages: ``async with client.stream(...) as stream``.
 
         Needs ``pip install "traderspost[streaming]"``. See :mod:`traderspost.streaming` for what the stream does for you, for the
         contract of ``connect=`` (another WebSocket library) and for ``gateway_url=`` (it overrides the client's).
