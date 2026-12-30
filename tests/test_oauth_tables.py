@@ -65,7 +65,7 @@ class AddressesTest(unittest.TestCase):
 
     def test_every_address_as_an_endpoint(self) -> None:
         for case in cases("addresses"):
-            for endpoint in ("authorization_endpoint", "token_endpoint", "registration_endpoint"):
+            for endpoint in ("authorization_endpoint", "token_endpoint", "registration_endpoint", "revocation_endpoint"):
                 with self.subTest(f"{case['name']} as {endpoint}"):
 
                     if case["url"] != "":  # a blank field of the server's document keeps the configured endpoint (test_a_blank_field_of_the_discovery_document_keeps_the_endpoint_you_set)
@@ -75,7 +75,7 @@ class AddressesTest(unittest.TestCase):
                     self.check(case, lambda url, name=endpoint: OAuth(OAuthConfig(client_id="a", **{name: url})), ConfigurationError)
 
     def test_an_empty_endpoint_is_refused_and_none_is_not_set(self) -> None:
-        for endpoint in ("authorization_endpoint", "token_endpoint", "registration_endpoint"):
+        for endpoint in ("authorization_endpoint", "token_endpoint", "registration_endpoint", "revocation_endpoint"):
             with self.subTest(endpoint):
                 with self.assertRaises(ConfigurationError):
                     OAuth(OAuthConfig(client_id="a", **{endpoint: ""}))

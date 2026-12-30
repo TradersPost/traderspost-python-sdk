@@ -1,4 +1,4 @@
-"""Real-time quotes, orders and positions over WebSockets.
+"""Real-time quotes, bars, orders, positions and app events over WebSockets.
 
 Install the optional dependency (``pip install "traderspost[streaming]"``), then iterate a stream::
 
@@ -8,7 +8,8 @@ Install the optional dependency (``pip install "traderspost[streaming]"``), then
                 if isinstance(message, QuoteUpdate):
                     print(message.data.symbol, message.data.bid, message.data.ask)
 
-A stream is one socket on one endpoint (``"market"`` for quotes, ``"trading"`` for orders and positions). It opens a new session for
+A stream is one socket on one endpoint (``"market"`` for quotes and bars, ``"trading"`` for orders and positions, ``"events"`` for the app events
+of your TradersPost account, such as signals and trades). It opens a new session for
 every connection (a ticket works once), waits for ``hello``, subscribes, pings, renews its session before it ends, and reconnects with
 a back-off, subscribing again every time. It never uses the reconnect of the WebSocket library, which would reuse a spent ticket.
 
@@ -36,10 +37,14 @@ and returns a :class:`Socket` (``recv``, ``send``, ``close``). It must raise :cl
 ends the stream with :class:`StreamFatalError`. :func:`websockets_connect` is the default
 and a model of the contract.
 
+App events (:class:`~traderspost.stream_messages.AppEvent`) need the ``stream:events`` scope. There is no replay: after every connect, read
+what you need from the REST API, and drop a repeat by its ``event_id``.
+
 Backpressure: messages wait in a queue of ``queue_size`` (1000). When it is full, the oldest quote of the queue is dropped to make room
-for a newer one (a quote is replaced by the next, and ``stream.dropped_quotes`` counts them); an order, a position, a snapshot or a
-status is never dropped: the stream stops reading the socket until you catch up, and the server then conflates the quotes and, past a
-backlog of 2 MiB, closes with ``4509``, upon which the stream reconnects and sends new snapshots.
+for a newer one (a quote is replaced by the next, and ``stream.dropped_quotes`` counts them); with no quote in it, a forming bar is
+dropped when a newer state of the same bar follows it. An order, a position, a snapshot, an app event, a closed bar or a status is never dropped: the
+stream stops reading the socket until you catch up, and the server then conflates the quotes and, past a backlog of 2 MiB, closes with
+``4509``, upon which the stream reconnects and sends new snapshots.
 """
 
 from __future__ import annotations
@@ -54,6 +59,7 @@ import time
 from collections import deque
 from dataclasses import dataclass, replace
 from datetime import datetime
+from enum import Enum
 from functools import partial
 from types import TracebackType
 from uuid import UUID
@@ -78,10 +84,11 @@ from traderspost.exceptions import (
 )
 from traderspost._guard import names
 from traderspost._options import _parse_retry_after
-from traderspost.models import StreamingSession
+from traderspost.models import BarSessionChoice, BarTimeframe, StreamingSession
 from traderspost.stream_messages import (
     StreamAccount,
     AccessChanged,
+    BarUpdate,
     ErrorMessage,
     Goodbye,
     Hello,
@@ -113,9 +120,11 @@ __all__ = [
 
 logger = logging.getLogger("traderspost.stream")
 
-Endpoint = Literal["market", "trading"]
+Endpoint = Literal["market", "trading", "events"]
 SUBPROTOCOL = "traderspost.v1"
-_CHANNELS = ("quotes", "orders", "positions")
+_ENDPOINTS = ("market", "trading", "events")
+_APP_EVENT_CHANNELS = ("signals", "trades")
+_CHANNELS = ("quotes", "bars", "orders", "positions", *_APP_EVENT_CHANNELS)
 _FATAL = {4400: "protocol error", 4403: "access removed"}
 _CLOSE_TIMEOUT = 1.0  # the wait for a peer to answer a close: a silent one must not hold up a reconnect or ``close``
 _BACKOFF_BASE = 1.0
@@ -185,12 +194,12 @@ It must not log or keep the ticket. The default is :func:`websockets_connect`.
 
 SessionOpener = Callable[[], Awaitable[StreamingSession]]
 
-_SHARE_WINDOW = 10.0  # seconds a session just opened may be handed to the other endpoint
+_SHARE_WINDOW = 10.0  # seconds a session just opened may be handed to another endpoint
 _SHARE_MIN_LEFT = 10.0  # seconds a ticket must have left to be handed over
 
 
 class SessionShare:
-    """One session request for both endpoints of a client: a session opened for one endpoint is handed to the other endpoint when it asks
+    """One session request for the endpoints of a client: a session opened for one endpoint is handed to another endpoint when it asks
     within 10 seconds (the answer holds a ticket for each), while the ticket has more than 10 seconds left.
 
     Each endpoint takes its ticket once, so a ticket is never used twice; a later reconnect (or renewal) of an endpoint opens a new session.
@@ -213,7 +222,7 @@ class SessionShare:
         self._taken: set[str] = set()
 
     def take(self, endpoint: str, monotonic: float, wall: float) -> StreamingSession:
-        """The session for ``endpoint``: the one just opened for the other endpoint when it can be shared, else a new one."""
+        """The session for ``endpoint``: the one just opened for another endpoint when it can be shared, else a new one."""
         assert self._opener is not None
 
         with self._lock:
@@ -261,7 +270,7 @@ class SessionShare:
 
     @staticmethod
     def _names(session: StreamingSession) -> List[str]:
-        return [name for name in ("market", "trading") if getattr(session.endpoints, name, None) is not None]
+        return [name for name in _ENDPOINTS if getattr(session.endpoints, name, None) is not None]
 
     @staticmethod
     def _ticket_left(session: StreamingSession, endpoint: str, wall: float) -> float:
@@ -400,7 +409,7 @@ def _record_id(value: str) -> str:
 
 @dataclass(frozen=True)
 class Subscription:
-    """What to receive. Build one with :meth:`quotes` or :meth:`trading`. Where a list of names is taken, one string is one name
+    """What to receive. Build one with :meth:`quotes`, :meth:`bars`, :meth:`trading` or :meth:`app_events`. Where a list of names is taken, one string is one name
     (``"AAPL"`` is AAPL, not four letters). A list that is ``None`` is left out, which narrows nothing; an empty one (a filter that matched
     nothing) is sent, and the gateway refuses it."""
 
@@ -411,6 +420,8 @@ class Subscription:
     asset_classes: Optional[Tuple[str, ...]] = None
     events: Optional[Tuple[str, ...]] = None
     min_interval_ms: Optional[int] = None
+    timeframe: Optional[str] = None
+    session: Optional[str] = None
 
     def __post_init__(self) -> None:
         for field in ("channels", "symbols", "accounts", "sources", "asset_classes", "events"):
@@ -431,6 +442,20 @@ class Subscription:
 
         if "quotes" in self.channels and not self.symbols:
             raise InvalidArgumentError("A quotes subscription needs symbols.")
+
+        for field in ("timeframe", "session"):
+            value = getattr(self, field)
+
+            if isinstance(value, Enum):
+                object.__setattr__(self, field, value.value)
+            elif value is not None and not isinstance(value, str):
+                raise InvalidArgumentError(f"{field} is a string.")
+
+        if "bars" in self.channels:
+            if not self.symbols:
+                raise InvalidArgumentError("A bars subscription needs symbols.")
+            if not self.timeframe:
+                raise InvalidArgumentError("A bars subscription needs a timeframe.")
 
     @staticmethod
     def quotes(
@@ -453,6 +478,29 @@ class Subscription:
         )
 
     @staticmethod
+    def bars(
+        symbols: Union[str, Sequence[str]],
+        timeframe: Union[BarTimeframe, str],
+        *,
+        session: Optional[Union[BarSessionChoice, str]] = None,
+        accounts: Union[str, Sequence[str]] = "all",
+        sources: Optional[Union[str, Sequence[str]]] = None,
+    ) -> "Subscription":
+        """Bars of ``symbols``, forming and closed, each as long as ``timeframe`` (``"1m"``, ``"5m"``, ``"1h"``, ``"1d"``...). Use one
+        subscription for each chart.
+
+        ``session`` is the hours the bars of a stock cover: ``"regular"`` (the default) or ``"extended"``. Other markets have one session.
+        """
+        return Subscription(
+            ("bars",),
+            symbols=symbols,  # type: ignore[arg-type]
+            accounts=accounts,  # type: ignore[arg-type]
+            sources=sources,  # type: ignore[arg-type]
+            timeframe=timeframe,
+            session=session,
+        )
+
+    @staticmethod
     def trading(
         *,
         orders: bool = True,
@@ -467,6 +515,14 @@ class Subscription:
         return Subscription(channels, accounts=accounts, asset_classes=asset_classes, events=events)  # type: ignore[arg-type]
 
     @staticmethod
+    def app_events(channels: Union[str, Sequence[str]] = _APP_EVENT_CHANNELS) -> "Subscription":
+        """App events of your TradersPost account, on the ``"events"`` endpoint: ``"signals"`` and ``"trades"``, or the channels you name
+        (a channel added later works by naming it; the server refuses one it does not have). They arrive as
+        :class:`~traderspost.stream_messages.AppEvent`. An event belongs to no broker account, so there are no accounts or symbols.
+        Not to be confused with the ``events`` filter of orders in :meth:`trading`."""
+        return Subscription(channels)  # type: ignore[arg-type]
+
+    @staticmethod
     def of(
         channel: Optional[str] = None,
         *,
@@ -477,17 +533,19 @@ class Subscription:
         asset_classes: Optional[Union[str, Sequence[str]]] = None,
         events: Optional[Union[str, Sequence[str]]] = None,
         min_interval_ms: Optional[int] = None,
+        timeframe: Optional[Union[BarTimeframe, str]] = None,
+        session: Optional[Union[BarSessionChoice, str]] = None,
     ) -> "Subscription":
         """A subscription written as the protocol's ``subscribe`` command: ``Subscription.of("quotes", symbols=["AAPL"])`` or
         ``Subscription.of(channels=["orders", "positions"], accounts=[account_id])``. ``channel`` is one channel, ``channels`` several."""
         wanted = ((channel,) if channel is not None else ()) + (names(channels, "channels") or ())
 
         if not wanted:
-            raise InvalidArgumentError('A subscription needs a channel: "quotes", "orders" or "positions".')
+            raise InvalidArgumentError('A subscription needs a channel: "quotes", "bars", "orders", "positions", "signals" or "trades".')
 
         unknown = [name for name in wanted if name not in _CHANNELS]
         if unknown:
-            raise InvalidArgumentError(f"Unknown channel {unknown[0]!r}: use \"quotes\" (market endpoint), \"orders\" or \"positions\" (trading endpoint).")
+            raise InvalidArgumentError(f"Unknown channel {unknown[0]!r}: use \"quotes\" or \"bars\" (market endpoint), \"orders\" or \"positions\" (trading), \"signals\" or \"trades\" (events).")
 
         return Subscription(
             wanted,
@@ -497,6 +555,8 @@ class Subscription:
             asset_classes=asset_classes,  # type: ignore[arg-type]
             events=events,  # type: ignore[arg-type]
             min_interval_ms=min_interval_ms,
+            timeframe=timeframe,
+            session=session,
         )
 
     def command(self, command_id: str) -> Dict[str, Any]:
@@ -515,6 +575,10 @@ class Subscription:
             command["events"] = list(self.events)
         if self.min_interval_ms is not None:
             command["min_interval_ms"] = self.min_interval_ms
+        if "bars" in self.channels:
+            command["timeframe"] = self.timeframe
+            if self.session is not None:
+                command["session"] = self.session
 
         return command
 
@@ -592,6 +656,13 @@ def websockets_connect(*, open_timeout: float = 10.0, max_size: int = 2**20, ssl
     return connect
 
 
+def _bar_key(message: BarUpdate) -> Tuple[Any, ...]:
+    """What two states of one bar have in common."""
+    source, bar = message.source, message.data
+
+    return (source.connection_account_id, source.mode, source.source, bar.symbol, bar.timeframe, bar.session, bar.time, tuple(sorted(message.subscriptions)))
+
+
 class _Mailbox:
     """The bounded queue between the socket and the caller: see the module docstring for the policy."""
 
@@ -616,7 +687,8 @@ class _Mailbox:
                 self._changed.notify_all()
 
     def _drop_for(self, incoming: Message) -> bool:
-        """Makes room by dropping the oldest queued quote; drops the incoming quote when none is queued. True when the incoming one is gone."""
+        """Makes room by dropping the oldest queued quote, else a forming bar that is out of date; drops the incoming quote when there is
+        neither. True when the incoming one is gone."""
         for index, queued in enumerate(self._items):
             if isinstance(queued, QuoteUpdate):
                 del self._items[index]
@@ -624,12 +696,35 @@ class _Mailbox:
 
                 return False
 
+        superseded = self._superseded_bar(incoming)
+
+        if superseded is not None:
+            del self._items[superseded]
+
+            return False
+
         if isinstance(incoming, QuoteUpdate):
             self.dropped_quotes += 1
 
             return True
 
         return False
+
+    def _superseded_bar(self, incoming: Message) -> Optional[int]:
+        """The oldest queued forming bar that a newer state of the same bar follows (``incoming`` is the newest message)."""
+        newer = {_bar_key(incoming)} if isinstance(incoming, BarUpdate) else set()
+        oldest = None
+
+        for behind, queued in enumerate(reversed(self._items), start=1):
+            if isinstance(queued, BarUpdate):
+                key = _bar_key(queued)
+
+                if key in newer and not queued.data.closed:
+                    oldest = len(self._items) - behind
+
+                newer.add(key)
+
+        return oldest
 
     async def finish(self, error: Optional[BaseException] = None) -> None:
         async with self._changed:
@@ -703,7 +798,7 @@ class Stream:
     """One socket on one endpoint, as an async iterator of typed messages. Make one with :meth:`AsyncClient.stream`.
 
     Args:
-        endpoint: ``"market"`` (quotes) or ``"trading"`` (orders and positions).
+        endpoint: ``"market"`` (quotes and bars), ``"trading"`` (orders and positions) or ``"events"`` (app events such as signals and trades).
         subscriptions: What to receive, sent after every ``hello``.
         open_session: Opens a streaming session (a new one for every connection and every renewal).
         connect: Opens the socket. The default uses ``websockets``; give your own to use another library or a test double.
@@ -742,8 +837,8 @@ class Stream:
         max_connects: Optional[int] = None,
         gateway_url: Optional[str] = None,
     ) -> None:
-        if endpoint not in ("market", "trading"):
-            raise ConfigurationError('The endpoint is "market" or "trading".')
+        if endpoint not in _ENDPOINTS:
+            raise ConfigurationError('The endpoint is "market", "trading" or "events".')
 
         if not (ping_interval > 0 and silence_timeout > 0):  # zero would ping without a pause, or call every connection silent
             raise ConfigurationError("ping_interval and silence_timeout are positive numbers of seconds.")
@@ -857,12 +952,15 @@ class Stream:
         asset_classes: Optional[Union[str, Sequence[str]]] = None,
         events: Optional[Union[str, Sequence[str]]] = None,
         min_interval_ms: Optional[int] = None,
+        timeframe: Optional[Union[BarTimeframe, str]] = None,
+        session: Optional[Union[BarSessionChoice, str]] = None,
     ) -> Subscription:
         """Adds a subscription: it is sent when the socket is up, as soon as the connection may take another command, and again after every reconnect. Pass a :class:`Subscription`, or the
         protocol's own fields as keywords::
 
             await stream.subscribe(Subscription.quotes(["AAPL"]))
             await stream.subscribe(channel="quotes", symbols=["AAPL", "MSFT"], min_interval_ms=250)
+            await stream.subscribe(channel="bars", symbols=["AAPL"], timeframe="5m")
             await stream.subscribe(channels=["orders", "positions"], accounts=[account_id])
 
         Answers the :class:`Subscription`, which is what :meth:`unsubscribe` and :meth:`resync` take. Once the stream has ended it raises
@@ -871,7 +969,7 @@ class Stream:
         if self._ended:
             raise InvalidArgumentError("The stream has ended: make a new one with client.stream().")
 
-        made = _subscription_of(subscription, channel, channels, symbols, accounts, sources, asset_classes, events, min_interval_ms)
+        made = _subscription_of(subscription, channel, channels, symbols, accounts, sources, asset_classes, events, min_interval_ms, timeframe, session)
         command_id = self._register(made)
         socket = self._socket
 
@@ -1411,15 +1509,15 @@ class Stream:
 
 
 def _missing_endpoint(endpoint: str) -> str:
-    """Why a session has no ``endpoint``: ``market`` follows the token's scope, ``trading`` also needs an account that carries orders and positions."""
+    """Why a session has no ``endpoint``: ``market`` and ``events`` follow the token's scope, ``trading`` also needs an account that carries orders and positions."""
     if endpoint == "trading":
         return (
             "The session has no trading endpoint: the token has no stream:trading scope, or none of its accounts carries orders and positions "
-            "(TradersPost Paper carries quotes only; a broker's own paper account streams orders and positions). "
+            "(TradersPost Paper carries quotes and bars only; a broker's own paper account streams orders and positions). "
             "Use a broker account that streams, or REST polling. A market stream still runs for quotes."
         )
 
-    return f"The session has no {endpoint} endpoint: the token has no stream:market scope."
+    return f"The session has no {endpoint} endpoint: the token needs the stream:{endpoint} scope."
 
 
 def _may_answer_next_time(error: ApiError) -> bool:
@@ -1452,9 +1550,12 @@ def _subscription_of(
     asset_classes: Optional[Union[str, Sequence[str]]],
     events: Optional[Union[str, Sequence[str]]],
     min_interval_ms: Optional[int],
+    timeframe: Optional[Union[BarTimeframe, str]],
+    session: Optional[Union[BarSessionChoice, str]],
 ) -> Subscription:
     """The subscription of ``subscribe``: the object, or the one the keywords describe (not both)."""
-    given = accounts != "all" or any(value is not None for value in (channel, channels, symbols, sources, asset_classes, events, min_interval_ms))
+    keywords = (channel, channels, symbols, sources, asset_classes, events, min_interval_ms, timeframe, session)
+    given = accounts != "all" or any(value is not None for value in keywords)
 
     if subscription is not None:
         if given:
@@ -1471,6 +1572,8 @@ def _subscription_of(
         asset_classes=asset_classes,
         events=events,
         min_interval_ms=min_interval_ms,
+        timeframe=timeframe,
+        session=session,
     )
 
 
@@ -1551,6 +1654,8 @@ class SyncStream:
         asset_classes: Optional[Union[str, Sequence[str]]] = None,
         events: Optional[Union[str, Sequence[str]]] = None,
         min_interval_ms: Optional[int] = None,
+        timeframe: Optional[Union[BarTimeframe, str]] = None,
+        session: Optional[Union[BarSessionChoice, str]] = None,
     ) -> Subscription:
         """Like :meth:`Stream.subscribe`: a :class:`Subscription`, or ``channel="quotes", symbols=[...]`` as keywords. Answers the subscription."""
         if self._closed:
@@ -1567,6 +1672,8 @@ class SyncStream:
                 asset_classes=asset_classes,
                 events=events,
                 min_interval_ms=min_interval_ms,
+                timeframe=timeframe,
+                session=session,
             )
         )
 
