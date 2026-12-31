@@ -58,6 +58,6 @@ async def watch(client: AsyncClient) -> None:
 
         async for message in stream:
             if isinstance(message, QuoteUpdate):
-                print(message.data.symbol, message.data.bid)
+                print(message.data.quote.symbol, message.data.quote.bid)
             elif isinstance(message, Reconnecting):
                 assert_type(message.close_code, "int | None")

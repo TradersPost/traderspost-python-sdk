@@ -162,8 +162,11 @@ def quote(symbol: str = "AAPL", bid: str = "10.5") -> Dict[str, Any]:
         "type": "quote",
         "ts": "2027-01-01T00:00:00Z",
         "subscriptions": ["sub_1"],
-        "source": {"source": "massive"},
-        "data": {"symbol": symbol, "asset_class": "us_equity", "bid": bid, "ask": "10.6", "last": None, "mark": None, "quoted_at": None, "status": "realtime", "source": "massive"},
+        "context": {"source": "massive"},
+        "channel": "quotes",
+        "event": None,
+        "occurred_at": None,
+        "data": {"quote": {"symbol": symbol, "asset_class": "us_equity", "bid": bid, "ask": "10.6", "last": None, "mark": None, "quoted_at": None, "status": "realtime", "source": "massive"}},
     }
 
 
@@ -172,11 +175,14 @@ def bar(time: str = "15:04", close: str = "189.20", closed: bool = False, **data
         "type": "bar",
         "ts": "2027-01-04T15:04:06Z",
         "subscriptions": ["sub_1"],
-        "source": {"source": "massive"},
-        "data": {
+        "context": {"source": "massive"},
+        "channel": "bars",
+        "event": None,
+        "occurred_at": None,
+        "data": {"bar": {
             "symbol": "AAPL", "timeframe": "1m", "session": "regular", "time": f"2027-01-04T{time}:00Z",
             "open": "189.10", "high": "189.40", "low": "189.00", "close": close, "volume": None, "closed": closed, **data,
-        },
+        }},
     }
 
 
@@ -192,9 +198,9 @@ def real_frames() -> List[Dict[str, Any]]:
 
 
 def real_frame(kind: str, event: Optional[str] = None) -> Dict[str, Any]:
-    """The real frame of a type (and an order event, or a snapshot's stream)."""
+    """The real frame of a type (and an order event, or a snapshot's channel)."""
     for frame in real_frames():
-        if frame["type"] == kind and (event is None or event in (frame.get("event"), frame.get("stream"))):
+        if frame["type"] == kind and (event is None or event in (frame.get("event"), frame.get("channel"))):
             return frame
 
     raise LookupError(f"no real {kind} frame {event}")

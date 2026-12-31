@@ -15,20 +15,23 @@
 """  # noqa: E501
 
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"
 
 # Define package exports
 __all__ = [
     "AccountApi",
+    "AnalyticsApi",
     "BarsApi",
     "BrokersApi",
     "ConnectionAccountsApi",
     "ConnectionsApi",
+    "MarketApi",
     "OptionsApi",
     "OrdersApi",
     "PositionsApi",
     "QuotesApi",
     "SignalsApi",
+    "StocksApi",
     "StrategiesApi",
     "StreamingApi",
     "SubscriptionsApi",
@@ -48,6 +51,30 @@ __all__ = [
     "AllowedSender",
     "AllowedSides",
     "AmountOrPercent",
+    "AnalyticsAssetClass",
+    "AnalyticsBreakdown",
+    "AnalyticsBreakdownGroup",
+    "AnalyticsBrokerSupport",
+    "AnalyticsCalendar",
+    "AnalyticsCalendarInterval",
+    "AnalyticsCalendarPeriod",
+    "AnalyticsConnectionQuality",
+    "AnalyticsCumulativePnl",
+    "AnalyticsCumulativePnlPoint",
+    "AnalyticsDataQuality",
+    "AnalyticsExecutionEvidenceRead",
+    "AnalyticsGroupBy",
+    "AnalyticsHourlyPnl",
+    "AnalyticsMetrics",
+    "AnalyticsSentiment",
+    "AnalyticsSummary",
+    "AnalyticsTrade",
+    "AnalyticsTradeDelivery",
+    "AnalyticsTradeLeg",
+    "AnalyticsTradeList",
+    "AnalyticsTradeSettlement",
+    "AnalyticsTradeStatus",
+    "AnalyticsTradovateRefresh",
     "AssetClass",
     "AssetSupport",
     "Bar",
@@ -180,6 +207,7 @@ __all__ = [
     "DateRange",
     "DeleteManyResult",
     "DeleteResult",
+    "DeliveryCause",
     "EffectiveSides",
     "Exchange",
     "ExpirationType",
@@ -200,7 +228,11 @@ __all__ = [
     "LockResult",
     "LockScope",
     "LockedConnection",
+    "MarketAssetClass",
+    "MarketCalendar",
+    "MarketClock",
     "MarketHours",
+    "MarketPhase",
     "MarketPriceType",
     "ModifiableOrderField",
     "ModifyOrderInput",
@@ -275,6 +307,10 @@ __all__ = [
     "SignalsSubmitOutcome",
     "SignalsSubmitPreviewed",
     "SignalsSubmitWritten",
+    "StockDividend",
+    "StockDividendList",
+    "StockSplit",
+    "StockSplitList",
     "StopLossLegInput",
     "StopLossOrderType",
     "StopLossSetting",
@@ -411,6 +447,7 @@ __all__ = [
     "TradesUpdateOutcome",
     "TradesUpdatePreviewed",
     "TradesUpdateWritten",
+    "TradingDay",
     "TradingMode",
     "TradingWindow",
     "TradingWindowInput",
@@ -425,15 +462,18 @@ __all__ = [
 
 # import apis into sdk package
 from traderspost._generated.api.account_api import AccountApi as AccountApi
+from traderspost._generated.api.analytics_api import AnalyticsApi as AnalyticsApi
 from traderspost._generated.api.bars_api import BarsApi as BarsApi
 from traderspost._generated.api.brokers_api import BrokersApi as BrokersApi
 from traderspost._generated.api.connection_accounts_api import ConnectionAccountsApi as ConnectionAccountsApi
 from traderspost._generated.api.connections_api import ConnectionsApi as ConnectionsApi
+from traderspost._generated.api.market_api import MarketApi as MarketApi
 from traderspost._generated.api.options_api import OptionsApi as OptionsApi
 from traderspost._generated.api.orders_api import OrdersApi as OrdersApi
 from traderspost._generated.api.positions_api import PositionsApi as PositionsApi
 from traderspost._generated.api.quotes_api import QuotesApi as QuotesApi
 from traderspost._generated.api.signals_api import SignalsApi as SignalsApi
+from traderspost._generated.api.stocks_api import StocksApi as StocksApi
 from traderspost._generated.api.strategies_api import StrategiesApi as StrategiesApi
 from traderspost._generated.api.streaming_api import StreamingApi as StreamingApi
 from traderspost._generated.api.subscriptions_api import SubscriptionsApi as SubscriptionsApi
@@ -457,6 +497,30 @@ from traderspost._generated.models.account_status import AccountStatus as Accoun
 from traderspost._generated.models.allowed_sender import AllowedSender as AllowedSender
 from traderspost._generated.models.allowed_sides import AllowedSides as AllowedSides
 from traderspost._generated.models.amount_or_percent import AmountOrPercent as AmountOrPercent
+from traderspost._generated.models.analytics_asset_class import AnalyticsAssetClass as AnalyticsAssetClass
+from traderspost._generated.models.analytics_breakdown import AnalyticsBreakdown as AnalyticsBreakdown
+from traderspost._generated.models.analytics_breakdown_group import AnalyticsBreakdownGroup as AnalyticsBreakdownGroup
+from traderspost._generated.models.analytics_broker_support import AnalyticsBrokerSupport as AnalyticsBrokerSupport
+from traderspost._generated.models.analytics_calendar import AnalyticsCalendar as AnalyticsCalendar
+from traderspost._generated.models.analytics_calendar_interval import AnalyticsCalendarInterval as AnalyticsCalendarInterval
+from traderspost._generated.models.analytics_calendar_period import AnalyticsCalendarPeriod as AnalyticsCalendarPeriod
+from traderspost._generated.models.analytics_connection_quality import AnalyticsConnectionQuality as AnalyticsConnectionQuality
+from traderspost._generated.models.analytics_cumulative_pnl import AnalyticsCumulativePnl as AnalyticsCumulativePnl
+from traderspost._generated.models.analytics_cumulative_pnl_point import AnalyticsCumulativePnlPoint as AnalyticsCumulativePnlPoint
+from traderspost._generated.models.analytics_data_quality import AnalyticsDataQuality as AnalyticsDataQuality
+from traderspost._generated.models.analytics_execution_evidence_read import AnalyticsExecutionEvidenceRead as AnalyticsExecutionEvidenceRead
+from traderspost._generated.models.analytics_group_by import AnalyticsGroupBy as AnalyticsGroupBy
+from traderspost._generated.models.analytics_hourly_pnl import AnalyticsHourlyPnl as AnalyticsHourlyPnl
+from traderspost._generated.models.analytics_metrics import AnalyticsMetrics as AnalyticsMetrics
+from traderspost._generated.models.analytics_sentiment import AnalyticsSentiment as AnalyticsSentiment
+from traderspost._generated.models.analytics_summary import AnalyticsSummary as AnalyticsSummary
+from traderspost._generated.models.analytics_trade import AnalyticsTrade as AnalyticsTrade
+from traderspost._generated.models.analytics_trade_delivery import AnalyticsTradeDelivery as AnalyticsTradeDelivery
+from traderspost._generated.models.analytics_trade_leg import AnalyticsTradeLeg as AnalyticsTradeLeg
+from traderspost._generated.models.analytics_trade_list import AnalyticsTradeList as AnalyticsTradeList
+from traderspost._generated.models.analytics_trade_settlement import AnalyticsTradeSettlement as AnalyticsTradeSettlement
+from traderspost._generated.models.analytics_trade_status import AnalyticsTradeStatus as AnalyticsTradeStatus
+from traderspost._generated.models.analytics_tradovate_refresh import AnalyticsTradovateRefresh as AnalyticsTradovateRefresh
 from traderspost._generated.models.asset_class import AssetClass as AssetClass
 from traderspost._generated.models.asset_support import AssetSupport as AssetSupport
 from traderspost._generated.models.bar import Bar as Bar
@@ -589,6 +653,7 @@ from traderspost._generated.models.currency_conversion import CurrencyConversion
 from traderspost._generated.models.date_range import DateRange as DateRange
 from traderspost._generated.models.delete_many_result import DeleteManyResult as DeleteManyResult
 from traderspost._generated.models.delete_result import DeleteResult as DeleteResult
+from traderspost._generated.models.delivery_cause import DeliveryCause as DeliveryCause
 from traderspost._generated.models.effective_sides import EffectiveSides as EffectiveSides
 from traderspost._generated.models.exchange import Exchange as Exchange
 from traderspost._generated.models.expiration_type import ExpirationType as ExpirationType
@@ -609,7 +674,11 @@ from traderspost._generated.models.lock_preview import LockPreview as LockPrevie
 from traderspost._generated.models.lock_result import LockResult as LockResult
 from traderspost._generated.models.lock_scope import LockScope as LockScope
 from traderspost._generated.models.locked_connection import LockedConnection as LockedConnection
+from traderspost._generated.models.market_asset_class import MarketAssetClass as MarketAssetClass
+from traderspost._generated.models.market_calendar import MarketCalendar as MarketCalendar
+from traderspost._generated.models.market_clock import MarketClock as MarketClock
 from traderspost._generated.models.market_hours import MarketHours as MarketHours
+from traderspost._generated.models.market_phase import MarketPhase as MarketPhase
 from traderspost._generated.models.market_price_type import MarketPriceType as MarketPriceType
 from traderspost._generated.models.modifiable_order_field import ModifiableOrderField as ModifiableOrderField
 from traderspost._generated.models.modify_order_input import ModifyOrderInput as ModifyOrderInput
@@ -684,6 +753,10 @@ from traderspost._generated.models.signal_verification_status import SignalVerif
 from traderspost._generated.models.signals_submit_outcome import SignalsSubmitOutcome as SignalsSubmitOutcome
 from traderspost._generated.models.signals_submit_previewed import SignalsSubmitPreviewed as SignalsSubmitPreviewed
 from traderspost._generated.models.signals_submit_written import SignalsSubmitWritten as SignalsSubmitWritten
+from traderspost._generated.models.stock_dividend import StockDividend as StockDividend
+from traderspost._generated.models.stock_dividend_list import StockDividendList as StockDividendList
+from traderspost._generated.models.stock_split import StockSplit as StockSplit
+from traderspost._generated.models.stock_split_list import StockSplitList as StockSplitList
 from traderspost._generated.models.stop_loss_leg_input import StopLossLegInput as StopLossLegInput
 from traderspost._generated.models.stop_loss_order_type import StopLossOrderType as StopLossOrderType
 from traderspost._generated.models.stop_loss_setting import StopLossSetting as StopLossSetting
@@ -820,6 +893,7 @@ from traderspost._generated.models.trades_unqueue_written import TradesUnqueueWr
 from traderspost._generated.models.trades_update_outcome import TradesUpdateOutcome as TradesUpdateOutcome
 from traderspost._generated.models.trades_update_previewed import TradesUpdatePreviewed as TradesUpdatePreviewed
 from traderspost._generated.models.trades_update_written import TradesUpdateWritten as TradesUpdateWritten
+from traderspost._generated.models.trading_day import TradingDay as TradingDay
 from traderspost._generated.models.trading_mode import TradingMode as TradingMode
 from traderspost._generated.models.trading_window import TradingWindow as TradingWindow
 from traderspost._generated.models.trading_window_input import TradingWindowInput as TradingWindowInput

@@ -44,7 +44,8 @@ class ConnectionAccount(Model):
     broker: StrictStr = Field(description="The name of the broker, for display.")
     broker_slug: StrictStr = Field(description="The broker's slug, such as alpaca or, for a prop firm, topstep.")
     platform_broker_slug: StrictStr = Field(description="The slug of the platform that powers the broker, such as projectx for the prop firm topstep. The same as `broker_slug` when no platform powers it.")
-    __properties: ClassVar[List[str]] = ["id", "mode", "name", "enabled", "broker_account_id", "display_account_id", "entry_locked", "entry_lock_until", "connection_id", "broker_id", "broker", "broker_slug", "platform_broker_slug"]
+    logo_url: Optional[StrictStr] = Field(description="The address of the broker's logo, an SVG image. Null when TradersPost has none. The logo is a trademark of the broker: use it only to show which broker is meant.")
+    __properties: ClassVar[List[str]] = ["id", "mode", "name", "enabled", "broker_account_id", "display_account_id", "entry_locked", "entry_lock_until", "connection_id", "broker_id", "broker", "broker_slug", "platform_broker_slug", "logo_url"]
 
     model_config = ConfigDict(
         validate_by_name=True,
@@ -91,6 +92,11 @@ class ConnectionAccount(Model):
         if self.entry_lock_until is None and "entry_lock_until" in self.model_fields_set:
             _dict['entry_lock_until'] = None
 
+        # set to None if logo_url (nullable) is None
+        # and model_fields_set contains the field
+        if self.logo_url is None and "logo_url" in self.model_fields_set:
+            _dict['logo_url'] = None
+
         return _dict
 
     @classmethod
@@ -115,7 +121,8 @@ class ConnectionAccount(Model):
             "broker_id": obj.get("broker_id"),
             "broker": obj.get("broker"),
             "broker_slug": obj.get("broker_slug"),
-            "platform_broker_slug": obj.get("platform_broker_slug")
+            "platform_broker_slug": obj.get("platform_broker_slug"),
+            "logo_url": obj.get("logo_url")
         })
         # a member the data does not hold is not set: an input read from JSON sends only what the JSON held
         for _name, _field in cls.model_fields.items():

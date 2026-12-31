@@ -6,15 +6,18 @@ from typing import Any, AsyncIterator, Awaitable, Callable, Iterator, Mapping, O
 from uuid import UUID
 
 from traderspost._generated.api.account_api import AccountApi
+from traderspost._generated.api.analytics_api import AnalyticsApi
 from traderspost._generated.api.bars_api import BarsApi
 from traderspost._generated.api.brokers_api import BrokersApi
 from traderspost._generated.api.connection_accounts_api import ConnectionAccountsApi
 from traderspost._generated.api.connections_api import ConnectionsApi
+from traderspost._generated.api.market_api import MarketApi
 from traderspost._generated.api.options_api import OptionsApi
 from traderspost._generated.api.orders_api import OrdersApi
 from traderspost._generated.api.positions_api import PositionsApi
 from traderspost._generated.api.quotes_api import QuotesApi
 from traderspost._generated.api.signals_api import SignalsApi
+from traderspost._generated.api.stocks_api import StocksApi
 from traderspost._generated.api.strategies_api import StrategiesApi
 from traderspost._generated.api.streaming_api import StreamingApi
 from traderspost._generated.api.subscriptions_api import SubscriptionsApi
@@ -22,6 +25,17 @@ from traderspost._generated.api.tickers_api import TickersApi
 from traderspost._generated.api.trades_api import TradesApi
 from traderspost._generated.models import (
     AccountDetails,
+    AnalyticsAssetClass,
+    AnalyticsBreakdown,
+    AnalyticsCalendar,
+    AnalyticsCalendarInterval,
+    AnalyticsCumulativePnl,
+    AnalyticsGroupBy,
+    AnalyticsSentiment,
+    AnalyticsSummary,
+    AnalyticsTrade,
+    AnalyticsTradeList,
+    AnalyticsTradeStatus,
     AssetClass,
     BarList,
     BarSessionChoice,
@@ -115,6 +129,9 @@ from traderspost._generated.models import (
     LockConnectionsInput,
     LockPreview,
     LockResult,
+    MarketAssetClass,
+    MarketCalendar,
+    MarketClock,
     ModifyOrderInput,
     OptionExpirations,
     OptionStrikes,
@@ -127,6 +144,7 @@ from traderspost._generated.models import (
     OrderModified,
     OrderModifyPreview,
     OrderPlan,
+    OrderSide,
     OrderStatusFilter,
     OrdersCancel,
     OrdersCancelPreview,
@@ -148,6 +166,10 @@ from traderspost._generated.models import (
     SignalSubmission,
     SignalsSubmitPreviewed,
     SignalsSubmitWritten,
+    StockDividend,
+    StockDividendList,
+    StockSplit,
+    StockSplitList,
     StrategiesAccessDeleteManyPreviewed,
     StrategiesAccessDeleteManyWritten,
     StrategiesAccessGrantPreviewed,
@@ -249,6 +271,8 @@ from traderspost.exceptions import TradersPostError
 __all__ = [
     "Account",
     "AsyncAccount",
+    "Analytics",
+    "AsyncAnalytics",
     "Bars",
     "AsyncBars",
     "Brokers",
@@ -257,6 +281,8 @@ __all__ = [
     "AsyncConnectionAccounts",
     "Connections",
     "AsyncConnections",
+    "Market",
+    "AsyncMarket",
     "Options",
     "AsyncOptions",
     "Orders",
@@ -267,6 +293,8 @@ __all__ = [
     "AsyncQuotes",
     "Signals",
     "AsyncSignals",
+    "Stocks",
+    "AsyncStocks",
     "Strategies",
     "AsyncStrategies",
     "Streaming",
@@ -486,6 +514,395 @@ class AsyncAccount:
             on_response: Called with the status and headers (`ResponseInfo`) of the final answer, an error status included.
         """
         return await run(self._sync.get, timeout=timeout, headers=headers, on_response=on_response)
+
+
+class Analytics:
+    """The "Analytics" operations: `client.analytics`."""
+
+    def __init__(self, transport: Transport) -> None:
+        self._api = AnalyticsApi(transport)
+
+    def __repr__(self) -> str:
+        return "<Analytics>"
+
+    def get_breakdown(self, group_by: AnalyticsGroupBy, *, date_range: Optional[DateRange] = None, start_date: Optional[str] = None, end_date: Optional[str] = None, connection_account_id: Optional[Union[str, UUID]] = None, mode: Optional[TradingMode] = None, strategy_id: Optional[Union[str, UUID]] = None, subscription_id: Optional[Union[str, UUID]] = None, asset_class: Optional[AnalyticsAssetClass] = None, symbols: Optional[Union[str, Sequence[str]]] = None, side: Optional[OrderSide] = None, sentiment: Optional[AnalyticsSentiment] = None, status: Optional[AnalyticsTradeStatus] = None, pending_settlement: Optional[bool] = None, timeout: Optional[Timeout] = None, headers: Optional[Mapping[str, str]] = None, on_response: Optional[Callable[[ResponseInfo], None]] = None) -> AnalyticsBreakdown:
+        """Get the analytics breakdown
+
+        The totals of the summary by symbol, strategy, connection account or asset class: how many trades each has, and their net and gross P&L. Each trade is in one group, so the groups add up to the summary. By strategy, that is the strategy that opened the trade, and the trades no strategy opened are a group with a null `key`. `strategy_id` also finds the trades a strategy only closed, so a group can differ from the summary of that strategy. The filters are the ones of the Analytics page. `data_quality` says what the totals leave out. An account without access to Analytics gets a 404.  Needs the `read:analytics` scope.
+
+        Args:
+            group_by: What to group the trades by: `symbol`, `strategy` (the one that opened the trade), `connection_account` or `asset_class`.
+            date_range: Only trades of this range of trading days, in the timezone of the person: today, yesterday, this_week, last_week, this_month, last_month, last_7_days, last_30_days, last_60_days, last_90_days, this_quarter, last_quarter, this_year, last_year, custom, all_time. Left out, `today`, or `custom` when dates are sent. `custom` needs `start_date` and `end_date`. A trade counts on the trading day it closed: a futures trade closed after the session opens in the evening counts on the next day.
+            start_date: The first day of a `custom` range, as YYYY-MM-DD.
+            end_date: The last day of a `custom` range, as YYYY-MM-DD. It is part of the range.
+            connection_account_id: Only trades of this connection account.
+            mode: The mode of `connection_account_id`: `paper` or `live`. Needed only for a connection account that holds both, and refused without `connection_account_id`.
+            strategy_id: Only trades this strategy opened or closed.
+            subscription_id: Only trades this subscription opened or closed.
+            asset_class: Only trades of this asset class: us_equity, option, index_options, futures, forex, crypto. `option` leaves out index options, which are `index_options`.
+            symbols: Only trades of these symbols: a comma separated list of at most 100, each exactly as the trades name it (`SPY,MNQZ2026`). A symbol with no trades matches none.
+            side: `buy` for long trades, `sell` for short trades.
+            sentiment: `bullish` for long stock and calls, `bearish` for short stock and puts.
+            status: Only `open`, `closed` or `expired` trades. The range does not apply to `open` trades, which have no exit.
+            pending_settlement: True for only the expired options that wait for their settlement, on every date. It overrides `status`, and their P&L is not known.
+            timeout: Seconds this call may take, headers and body together (or a `(connect, read)` pair), instead of the client's. `None` keeps the client's.
+            headers: Extra request headers for this call only (a trace id, for example). `Authorization`, `Content-Type`, `Accept`, `User-Agent`, `Idempotency-Key` and `Host` cannot be replaced.
+            on_response: Called with the status and headers (`ResponseInfo`) of the final answer, an error status included.
+        """
+        with arguments(timeout=timeout, headers=headers, on_response=on_response):
+            return self._api.get_analytics_breakdown(group_by=group_by, date_range=date_range, start_date=start_date, end_date=end_date, connection_account_id=uid(connection_account_id, "connection_account_id"), mode=mode, strategy_id=uid(strategy_id, "strategy_id"), subscription_id=uid(subscription_id, "subscription_id"), asset_class=asset_class, symbols=csv(symbols), side=side, sentiment=sentiment, status=status, pending_settlement=pending_settlement)
+
+    def get_calendar(self, *, interval: Optional[AnalyticsCalendarInterval] = None, date_range: Optional[DateRange] = None, start_date: Optional[str] = None, end_date: Optional[str] = None, connection_account_id: Optional[Union[str, UUID]] = None, mode: Optional[TradingMode] = None, strategy_id: Optional[Union[str, UUID]] = None, subscription_id: Optional[Union[str, UUID]] = None, asset_class: Optional[AnalyticsAssetClass] = None, symbols: Optional[Union[str, Sequence[str]]] = None, side: Optional[OrderSide] = None, sentiment: Optional[AnalyticsSentiment] = None, status: Optional[AnalyticsTradeStatus] = None, pending_settlement: Optional[bool] = None, timeout: Optional[Timeout] = None, headers: Optional[Mapping[str, str]] = None, on_response: Optional[Callable[[ResponseInfo], None]] = None) -> AnalyticsCalendar:
+        """Get the analytics calendar
+
+        The calendar of the Analytics page: how many trades closed on each trading day, week or month of `interval`, with their net and gross P&L. A futures trade closed after the session opens in the evening is on the next day. The filters are the ones of the Analytics page. `data_quality` says what the totals leave out. An account without access to Analytics gets a 404.  Needs the `read:analytics` scope.
+
+        Args:
+            interval: How long each period is: a trading `day` (the default), a `week` from Sunday to Saturday, or a `month`.
+            date_range: Only trades of this range of trading days, in the timezone of the person: today, yesterday, this_week, last_week, this_month, last_month, last_7_days, last_30_days, last_60_days, last_90_days, this_quarter, last_quarter, this_year, last_year, custom, all_time. Left out, `today`, or `custom` when dates are sent. `custom` needs `start_date` and `end_date`. A trade counts on the trading day it closed: a futures trade closed after the session opens in the evening counts on the next day.
+            start_date: The first day of a `custom` range, as YYYY-MM-DD.
+            end_date: The last day of a `custom` range, as YYYY-MM-DD. It is part of the range.
+            connection_account_id: Only trades of this connection account.
+            mode: The mode of `connection_account_id`: `paper` or `live`. Needed only for a connection account that holds both, and refused without `connection_account_id`.
+            strategy_id: Only trades this strategy opened or closed.
+            subscription_id: Only trades this subscription opened or closed.
+            asset_class: Only trades of this asset class: us_equity, option, index_options, futures, forex, crypto. `option` leaves out index options, which are `index_options`.
+            symbols: Only trades of these symbols: a comma separated list of at most 100, each exactly as the trades name it (`SPY,MNQZ2026`). A symbol with no trades matches none.
+            side: `buy` for long trades, `sell` for short trades.
+            sentiment: `bullish` for long stock and calls, `bearish` for short stock and puts.
+            status: Only `open`, `closed` or `expired` trades. The range does not apply to `open` trades, which have no exit.
+            pending_settlement: True for only the expired options that wait for their settlement, on every date. It overrides `status`, and their P&L is not known.
+            timeout: Seconds this call may take, headers and body together (or a `(connect, read)` pair), instead of the client's. `None` keeps the client's.
+            headers: Extra request headers for this call only (a trace id, for example). `Authorization`, `Content-Type`, `Accept`, `User-Agent`, `Idempotency-Key` and `Host` cannot be replaced.
+            on_response: Called with the status and headers (`ResponseInfo`) of the final answer, an error status included.
+        """
+        with arguments(timeout=timeout, headers=headers, on_response=on_response):
+            return self._api.get_analytics_calendar(interval=interval, date_range=date_range, start_date=start_date, end_date=end_date, connection_account_id=uid(connection_account_id, "connection_account_id"), mode=mode, strategy_id=uid(strategy_id, "strategy_id"), subscription_id=uid(subscription_id, "subscription_id"), asset_class=asset_class, symbols=csv(symbols), side=side, sentiment=sentiment, status=status, pending_settlement=pending_settlement)
+
+    def get_cumulative_pnl(self, *, date_range: Optional[DateRange] = None, start_date: Optional[str] = None, end_date: Optional[str] = None, connection_account_id: Optional[Union[str, UUID]] = None, mode: Optional[TradingMode] = None, strategy_id: Optional[Union[str, UUID]] = None, subscription_id: Optional[Union[str, UUID]] = None, asset_class: Optional[AnalyticsAssetClass] = None, symbols: Optional[Union[str, Sequence[str]]] = None, side: Optional[OrderSide] = None, sentiment: Optional[AnalyticsSentiment] = None, status: Optional[AnalyticsTradeStatus] = None, pending_settlement: Optional[bool] = None, timeout: Optional[Timeout] = None, headers: Optional[Mapping[str, str]] = None, on_response: Optional[Callable[[ResponseInfo], None]] = None) -> AnalyticsCumulativePnl:
+        """Get the cumulative P&L
+
+        The cumulative P&L chart of the Analytics page: the closed trades of each trading day, or of each hour for a range of one day, and the running total of their net P&L. It is not an equity curve: open positions, deposits and withdrawals are not in it. The filters are the ones of the Analytics page. `data_quality` says what the totals leave out. An account without access to Analytics gets a 404.  Needs the `read:analytics` scope.
+
+        Args:
+            date_range: Only trades of this range of trading days, in the timezone of the person: today, yesterday, this_week, last_week, this_month, last_month, last_7_days, last_30_days, last_60_days, last_90_days, this_quarter, last_quarter, this_year, last_year, custom, all_time. Left out, `today`, or `custom` when dates are sent. `custom` needs `start_date` and `end_date`. A trade counts on the trading day it closed: a futures trade closed after the session opens in the evening counts on the next day.
+            start_date: The first day of a `custom` range, as YYYY-MM-DD.
+            end_date: The last day of a `custom` range, as YYYY-MM-DD. It is part of the range.
+            connection_account_id: Only trades of this connection account.
+            mode: The mode of `connection_account_id`: `paper` or `live`. Needed only for a connection account that holds both, and refused without `connection_account_id`.
+            strategy_id: Only trades this strategy opened or closed.
+            subscription_id: Only trades this subscription opened or closed.
+            asset_class: Only trades of this asset class: us_equity, option, index_options, futures, forex, crypto. `option` leaves out index options, which are `index_options`.
+            symbols: Only trades of these symbols: a comma separated list of at most 100, each exactly as the trades name it (`SPY,MNQZ2026`). A symbol with no trades matches none.
+            side: `buy` for long trades, `sell` for short trades.
+            sentiment: `bullish` for long stock and calls, `bearish` for short stock and puts.
+            status: Only `open`, `closed` or `expired` trades. The range does not apply to `open` trades, which have no exit.
+            pending_settlement: True for only the expired options that wait for their settlement, on every date. It overrides `status`, and their P&L is not known.
+            timeout: Seconds this call may take, headers and body together (or a `(connect, read)` pair), instead of the client's. `None` keeps the client's.
+            headers: Extra request headers for this call only (a trace id, for example). `Authorization`, `Content-Type`, `Accept`, `User-Agent`, `Idempotency-Key` and `Host` cannot be replaced.
+            on_response: Called with the status and headers (`ResponseInfo`) of the final answer, an error status included.
+        """
+        with arguments(timeout=timeout, headers=headers, on_response=on_response):
+            return self._api.get_analytics_cumulative_pnl(date_range=date_range, start_date=start_date, end_date=end_date, connection_account_id=uid(connection_account_id, "connection_account_id"), mode=mode, strategy_id=uid(strategy_id, "strategy_id"), subscription_id=uid(subscription_id, "subscription_id"), asset_class=asset_class, symbols=csv(symbols), side=side, sentiment=sentiment, status=status, pending_settlement=pending_settlement)
+
+    def get_summary(self, *, date_range: Optional[DateRange] = None, start_date: Optional[str] = None, end_date: Optional[str] = None, connection_account_id: Optional[Union[str, UUID]] = None, mode: Optional[TradingMode] = None, strategy_id: Optional[Union[str, UUID]] = None, subscription_id: Optional[Union[str, UUID]] = None, asset_class: Optional[AnalyticsAssetClass] = None, symbols: Optional[Union[str, Sequence[str]]] = None, side: Optional[OrderSide] = None, sentiment: Optional[AnalyticsSentiment] = None, status: Optional[AnalyticsTradeStatus] = None, pending_settlement: Optional[bool] = None, timeout: Optional[Timeout] = None, headers: Optional[Mapping[str, str]] = None, on_response: Optional[Callable[[ResponseInfo], None]] = None) -> AnalyticsSummary:
+        """Get the analytics summary
+
+        Every metric of the Analytics page for the closed trades of a range (today when none is sent), and the net P&L by the hour the trades were entered. The trades are worked out from the fills at your brokers. The filters are the ones of the Analytics page. `data_quality` says what the totals leave out. Past results do not predict future results. An account without access to Analytics gets a 404.  Needs the `read:analytics` scope.
+
+        Args:
+            date_range: Only trades of this range of trading days, in the timezone of the person: today, yesterday, this_week, last_week, this_month, last_month, last_7_days, last_30_days, last_60_days, last_90_days, this_quarter, last_quarter, this_year, last_year, custom, all_time. Left out, `today`, or `custom` when dates are sent. `custom` needs `start_date` and `end_date`. A trade counts on the trading day it closed: a futures trade closed after the session opens in the evening counts on the next day.
+            start_date: The first day of a `custom` range, as YYYY-MM-DD.
+            end_date: The last day of a `custom` range, as YYYY-MM-DD. It is part of the range.
+            connection_account_id: Only trades of this connection account.
+            mode: The mode of `connection_account_id`: `paper` or `live`. Needed only for a connection account that holds both, and refused without `connection_account_id`.
+            strategy_id: Only trades this strategy opened or closed.
+            subscription_id: Only trades this subscription opened or closed.
+            asset_class: Only trades of this asset class: us_equity, option, index_options, futures, forex, crypto. `option` leaves out index options, which are `index_options`.
+            symbols: Only trades of these symbols: a comma separated list of at most 100, each exactly as the trades name it (`SPY,MNQZ2026`). A symbol with no trades matches none.
+            side: `buy` for long trades, `sell` for short trades.
+            sentiment: `bullish` for long stock and calls, `bearish` for short stock and puts.
+            status: Only `open`, `closed` or `expired` trades. The range does not apply to `open` trades, which have no exit.
+            pending_settlement: True for only the expired options that wait for their settlement, on every date. It overrides `status`, and their P&L is not known.
+            timeout: Seconds this call may take, headers and body together (or a `(connect, read)` pair), instead of the client's. `None` keeps the client's.
+            headers: Extra request headers for this call only (a trace id, for example). `Authorization`, `Content-Type`, `Accept`, `User-Agent`, `Idempotency-Key` and `Host` cannot be replaced.
+            on_response: Called with the status and headers (`ResponseInfo`) of the final answer, an error status included.
+        """
+        with arguments(timeout=timeout, headers=headers, on_response=on_response):
+            return self._api.get_analytics_summary(date_range=date_range, start_date=start_date, end_date=end_date, connection_account_id=uid(connection_account_id, "connection_account_id"), mode=mode, strategy_id=uid(strategy_id, "strategy_id"), subscription_id=uid(subscription_id, "subscription_id"), asset_class=asset_class, symbols=csv(symbols), side=side, sentiment=sentiment, status=status, pending_settlement=pending_settlement)
+
+    def get_trade(self, trade_id: Union[str, UUID], *, timeout: Optional[Timeout] = None, headers: Optional[Mapping[str, str]] = None, on_response: Optional[Callable[[ResponseInfo], None]] = None) -> AnalyticsTrade:
+        """Get an analytics trade
+
+        One trade of the Analytics page. A trade gets a new id when Analytics works it out again, so an id that was read before can be a 404 later: list the trades again. An account without access to Analytics gets a 404.  Needs the `read:analytics` scope.
+
+        Args:
+            trade_id: The id of the trade.
+            timeout: Seconds this call may take, headers and body together (or a `(connect, read)` pair), instead of the client's. `None` keeps the client's.
+            headers: Extra request headers for this call only (a trace id, for example). `Authorization`, `Content-Type`, `Accept`, `User-Agent`, `Idempotency-Key` and `Host` cannot be replaced.
+            on_response: Called with the status and headers (`ResponseInfo`) of the final answer, an error status included.
+        """
+        with arguments({"id": "trade_id"}, timeout=timeout, headers=headers, on_response=on_response):
+            return self._api.get_analytics_trade(id=uid(trade_id, "trade_id"))
+
+    def list_trades(self, *, order_by: Optional[str] = None, date_range: Optional[DateRange] = None, start_date: Optional[str] = None, end_date: Optional[str] = None, connection_account_id: Optional[Union[str, UUID]] = None, mode: Optional[TradingMode] = None, strategy_id: Optional[Union[str, UUID]] = None, subscription_id: Optional[Union[str, UUID]] = None, asset_class: Optional[AnalyticsAssetClass] = None, symbols: Optional[Union[str, Sequence[str]]] = None, side: Optional[OrderSide] = None, sentiment: Optional[AnalyticsSentiment] = None, status: Optional[AnalyticsTradeStatus] = None, pending_settlement: Optional[bool] = None, fields: Optional[str] = None, limit: Optional[int] = None, cursor: Optional[str] = None, timeout: Optional[Timeout] = None, headers: Optional[Mapping[str, str]] = None, on_response: Optional[Callable[[ResponseInfo], None]] = None) -> AnalyticsTradeList:
+        """List analytics trades
+
+        The trades list of the Analytics page: round trips worked out from the fills at your brokers, with their P&L, fees, orders, strategies and fills. They are not the trades of `GET /v1/trades`, which are what a signal became. The filters are the ones of the Analytics page, and the range is today when none is sent. Read `data_quality` of `GET /v1/analytics/summary` with the same filters for what the list leaves out. Send `fields` to get only some of the members of each trade. An account without access to Analytics gets a 404.  Needs the `read:analytics` scope.
+
+        Args:
+            order_by: How to order the trades: `newest` (the default) or `oldest` by exit, else entry; `highest_pnl` or `lowest_pnl` by net P&L, with open trades last; or `symbol`.
+            date_range: Only trades of this range of trading days, in the timezone of the person: today, yesterday, this_week, last_week, this_month, last_month, last_7_days, last_30_days, last_60_days, last_90_days, this_quarter, last_quarter, this_year, last_year, custom, all_time. Left out, `today`, or `custom` when dates are sent. `custom` needs `start_date` and `end_date`. A trade counts on the trading day it closed: a futures trade closed after the session opens in the evening counts on the next day.
+            start_date: The first day of a `custom` range, as YYYY-MM-DD.
+            end_date: The last day of a `custom` range, as YYYY-MM-DD. It is part of the range.
+            connection_account_id: Only trades of this connection account.
+            mode: The mode of `connection_account_id`: `paper` or `live`. Needed only for a connection account that holds both, and refused without `connection_account_id`.
+            strategy_id: Only trades this strategy opened or closed.
+            subscription_id: Only trades this subscription opened or closed.
+            asset_class: Only trades of this asset class: us_equity, option, index_options, futures, forex, crypto. `option` leaves out index options, which are `index_options`.
+            symbols: Only trades of these symbols: a comma separated list of at most 100, each exactly as the trades name it (`SPY,MNQZ2026`). A symbol with no trades matches none.
+            side: `buy` for long trades, `sell` for short trades.
+            sentiment: `bullish` for long stock and calls, `bearish` for short stock and puts.
+            status: Only `open`, `closed` or `expired` trades. The range does not apply to `open` trades, which have no exit.
+            pending_settlement: True for only the expired options that wait for their settlement, on every date. It overrides `status`, and their P&L is not known.
+            fields: Only these members of each of the trades: a comma separated list of top-level member names (id, connection_account_id, mode, symbol, asset_class, side, sentiment, status, settlement_pending, exit_not_found, quantity, entry_at, exit_at, entry_price, exit_price, gross_pnl, net_pnl, roi_percent, duration_seconds, commissions, fees, financing, quote_currency, quote_gross_pnl, entry_order_id, exit_order_id, entry_strategy_id, exit_strategy_id, entry_subscription_id, exit_subscription_id, entry_leg, exit_leg, entry_delivery, exit_delivery, settlement, app_url). `id` is always included. A name that is not a member is a 422 that lists them. Left out, every member. Send it with every page: the cursor does not carry it. A member left out is not worked out, so a list of `id` and `name` is lighter than the full one.
+            limit: How many items one page holds.
+            cursor: The cursor a previous page returned as `next_cursor`.
+            timeout: Seconds this call may take, headers and body together (or a `(connect, read)` pair), instead of the client's. `None` keeps the client's.
+            headers: Extra request headers for this call only (a trace id, for example). `Authorization`, `Content-Type`, `Accept`, `User-Agent`, `Idempotency-Key` and `Host` cannot be replaced.
+            on_response: Called with the status and headers (`ResponseInfo`) of the final answer, an error status included.
+        """
+        with arguments(timeout=timeout, headers=headers, on_response=on_response):
+            return self._api.list_analytics_trades(order_by=order_by, date_range=date_range, start_date=start_date, end_date=end_date, connection_account_id=uid(connection_account_id, "connection_account_id"), mode=mode, strategy_id=uid(strategy_id, "strategy_id"), subscription_id=uid(subscription_id, "subscription_id"), asset_class=asset_class, symbols=csv(symbols), side=side, sentiment=sentiment, status=status, pending_settlement=pending_settlement, fields=fields, limit=limit, cursor=cursor)
+
+    def list_trades_all(self, *, order_by: Optional[str] = None, date_range: Optional[DateRange] = None, start_date: Optional[str] = None, end_date: Optional[str] = None, connection_account_id: Optional[Union[str, UUID]] = None, mode: Optional[TradingMode] = None, strategy_id: Optional[Union[str, UUID]] = None, subscription_id: Optional[Union[str, UUID]] = None, asset_class: Optional[AnalyticsAssetClass] = None, symbols: Optional[Union[str, Sequence[str]]] = None, side: Optional[OrderSide] = None, sentiment: Optional[AnalyticsSentiment] = None, status: Optional[AnalyticsTradeStatus] = None, pending_settlement: Optional[bool] = None, fields: Optional[str] = None, limit: Optional[int] = None, timeout: Optional[Timeout] = None, headers: Optional[Mapping[str, str]] = None, on_response: Optional[Callable[[ResponseInfo], None]] = None) -> Iterator[AnalyticsTrade]:
+        """List analytics trades, every page
+
+        Follows `next_cursor` until `has_more` is false, so the iteration yields every item.
+
+        The trades list of the Analytics page: round trips worked out from the fills at your brokers, with their P&L, fees, orders, strategies and fills. They are not the trades of `GET /v1/trades`, which are what a signal became. The filters are the ones of the Analytics page, and the range is today when none is sent. Read `data_quality` of `GET /v1/analytics/summary` with the same filters for what the list leaves out. Send `fields` to get only some of the members of each trade. An account without access to Analytics gets a 404.  Needs the `read:analytics` scope.
+
+        Args:
+            order_by: How to order the trades: `newest` (the default) or `oldest` by exit, else entry; `highest_pnl` or `lowest_pnl` by net P&L, with open trades last; or `symbol`.
+            date_range: Only trades of this range of trading days, in the timezone of the person: today, yesterday, this_week, last_week, this_month, last_month, last_7_days, last_30_days, last_60_days, last_90_days, this_quarter, last_quarter, this_year, last_year, custom, all_time. Left out, `today`, or `custom` when dates are sent. `custom` needs `start_date` and `end_date`. A trade counts on the trading day it closed: a futures trade closed after the session opens in the evening counts on the next day.
+            start_date: The first day of a `custom` range, as YYYY-MM-DD.
+            end_date: The last day of a `custom` range, as YYYY-MM-DD. It is part of the range.
+            connection_account_id: Only trades of this connection account.
+            mode: The mode of `connection_account_id`: `paper` or `live`. Needed only for a connection account that holds both, and refused without `connection_account_id`.
+            strategy_id: Only trades this strategy opened or closed.
+            subscription_id: Only trades this subscription opened or closed.
+            asset_class: Only trades of this asset class: us_equity, option, index_options, futures, forex, crypto. `option` leaves out index options, which are `index_options`.
+            symbols: Only trades of these symbols: a comma separated list of at most 100, each exactly as the trades name it (`SPY,MNQZ2026`). A symbol with no trades matches none.
+            side: `buy` for long trades, `sell` for short trades.
+            sentiment: `bullish` for long stock and calls, `bearish` for short stock and puts.
+            status: Only `open`, `closed` or `expired` trades. The range does not apply to `open` trades, which have no exit.
+            pending_settlement: True for only the expired options that wait for their settlement, on every date. It overrides `status`, and their P&L is not known.
+            fields: Only these members of each of the trades: a comma separated list of top-level member names (id, connection_account_id, mode, symbol, asset_class, side, sentiment, status, settlement_pending, exit_not_found, quantity, entry_at, exit_at, entry_price, exit_price, gross_pnl, net_pnl, roi_percent, duration_seconds, commissions, fees, financing, quote_currency, quote_gross_pnl, entry_order_id, exit_order_id, entry_strategy_id, exit_strategy_id, entry_subscription_id, exit_subscription_id, entry_leg, exit_leg, entry_delivery, exit_delivery, settlement, app_url). `id` is always included. A name that is not a member is a 422 that lists them. Left out, every member. Send it with every page: the cursor does not carry it. A member left out is not worked out, so a list of `id` and `name` is lighter than the full one.
+            limit: How many items one page holds.
+            timeout: Seconds this call may take, headers and body together (or a `(connect, read)` pair), instead of the client's. `None` keeps the client's.
+            headers: Extra request headers for this call only (a trace id, for example). `Authorization`, `Content-Type`, `Accept`, `User-Agent`, `Idempotency-Key` and `Host` cannot be replaced.
+            on_response: Called with the status and headers (`ResponseInfo`) of the final answer, an error status included.
+        """
+        cursor: Optional[str] = None
+        while True:
+            page = self.list_trades(order_by=order_by, date_range=date_range, start_date=start_date, end_date=end_date, connection_account_id=connection_account_id, mode=mode, strategy_id=strategy_id, subscription_id=subscription_id, asset_class=asset_class, symbols=symbols, side=side, sentiment=sentiment, status=status, pending_settlement=pending_settlement, fields=fields, limit=limit, cursor=cursor, timeout=timeout, headers=headers, on_response=on_response)
+            yield from page.data
+            next_cursor = page.pagination.next_cursor
+            if not page.pagination.has_more or not next_cursor or next_cursor == cursor:
+                return
+            cursor = next_cursor
+
+
+class AsyncAnalytics:
+    """The "Analytics" operations as coroutines, `client.analytics` of an `AsyncClient`. Each awaits its request on the event loop, so cancelling it aborts the request."""
+
+    def __init__(self, sync: Analytics) -> None:
+        self._sync = sync
+
+    def __repr__(self) -> str:
+        return "<AsyncAnalytics>"
+
+    async def get_breakdown(self, group_by: AnalyticsGroupBy, *, date_range: Optional[DateRange] = None, start_date: Optional[str] = None, end_date: Optional[str] = None, connection_account_id: Optional[Union[str, UUID]] = None, mode: Optional[TradingMode] = None, strategy_id: Optional[Union[str, UUID]] = None, subscription_id: Optional[Union[str, UUID]] = None, asset_class: Optional[AnalyticsAssetClass] = None, symbols: Optional[Union[str, Sequence[str]]] = None, side: Optional[OrderSide] = None, sentiment: Optional[AnalyticsSentiment] = None, status: Optional[AnalyticsTradeStatus] = None, pending_settlement: Optional[bool] = None, timeout: Optional[Timeout] = None, headers: Optional[Mapping[str, str]] = None, on_response: Optional[Callable[[ResponseInfo], Optional[Awaitable[None]]]] = None) -> AnalyticsBreakdown:
+        """Get the analytics breakdown
+
+        The totals of the summary by symbol, strategy, connection account or asset class: how many trades each has, and their net and gross P&L. Each trade is in one group, so the groups add up to the summary. By strategy, that is the strategy that opened the trade, and the trades no strategy opened are a group with a null `key`. `strategy_id` also finds the trades a strategy only closed, so a group can differ from the summary of that strategy. The filters are the ones of the Analytics page. `data_quality` says what the totals leave out. An account without access to Analytics gets a 404.  Needs the `read:analytics` scope.
+
+        Args:
+            group_by: What to group the trades by: `symbol`, `strategy` (the one that opened the trade), `connection_account` or `asset_class`.
+            date_range: Only trades of this range of trading days, in the timezone of the person: today, yesterday, this_week, last_week, this_month, last_month, last_7_days, last_30_days, last_60_days, last_90_days, this_quarter, last_quarter, this_year, last_year, custom, all_time. Left out, `today`, or `custom` when dates are sent. `custom` needs `start_date` and `end_date`. A trade counts on the trading day it closed: a futures trade closed after the session opens in the evening counts on the next day.
+            start_date: The first day of a `custom` range, as YYYY-MM-DD.
+            end_date: The last day of a `custom` range, as YYYY-MM-DD. It is part of the range.
+            connection_account_id: Only trades of this connection account.
+            mode: The mode of `connection_account_id`: `paper` or `live`. Needed only for a connection account that holds both, and refused without `connection_account_id`.
+            strategy_id: Only trades this strategy opened or closed.
+            subscription_id: Only trades this subscription opened or closed.
+            asset_class: Only trades of this asset class: us_equity, option, index_options, futures, forex, crypto. `option` leaves out index options, which are `index_options`.
+            symbols: Only trades of these symbols: a comma separated list of at most 100, each exactly as the trades name it (`SPY,MNQZ2026`). A symbol with no trades matches none.
+            side: `buy` for long trades, `sell` for short trades.
+            sentiment: `bullish` for long stock and calls, `bearish` for short stock and puts.
+            status: Only `open`, `closed` or `expired` trades. The range does not apply to `open` trades, which have no exit.
+            pending_settlement: True for only the expired options that wait for their settlement, on every date. It overrides `status`, and their P&L is not known.
+            timeout: Seconds this call may take, headers and body together (or a `(connect, read)` pair), instead of the client's. `None` keeps the client's.
+            headers: Extra request headers for this call only (a trace id, for example). `Authorization`, `Content-Type`, `Accept`, `User-Agent`, `Idempotency-Key` and `Host` cannot be replaced.
+            on_response: Called with the status and headers (`ResponseInfo`) of the final answer, an error status included.
+        """
+        return await run(self._sync.get_breakdown, group_by=group_by, date_range=date_range, start_date=start_date, end_date=end_date, connection_account_id=connection_account_id, mode=mode, strategy_id=strategy_id, subscription_id=subscription_id, asset_class=asset_class, symbols=symbols, side=side, sentiment=sentiment, status=status, pending_settlement=pending_settlement, timeout=timeout, headers=headers, on_response=on_response)
+
+    async def get_calendar(self, *, interval: Optional[AnalyticsCalendarInterval] = None, date_range: Optional[DateRange] = None, start_date: Optional[str] = None, end_date: Optional[str] = None, connection_account_id: Optional[Union[str, UUID]] = None, mode: Optional[TradingMode] = None, strategy_id: Optional[Union[str, UUID]] = None, subscription_id: Optional[Union[str, UUID]] = None, asset_class: Optional[AnalyticsAssetClass] = None, symbols: Optional[Union[str, Sequence[str]]] = None, side: Optional[OrderSide] = None, sentiment: Optional[AnalyticsSentiment] = None, status: Optional[AnalyticsTradeStatus] = None, pending_settlement: Optional[bool] = None, timeout: Optional[Timeout] = None, headers: Optional[Mapping[str, str]] = None, on_response: Optional[Callable[[ResponseInfo], Optional[Awaitable[None]]]] = None) -> AnalyticsCalendar:
+        """Get the analytics calendar
+
+        The calendar of the Analytics page: how many trades closed on each trading day, week or month of `interval`, with their net and gross P&L. A futures trade closed after the session opens in the evening is on the next day. The filters are the ones of the Analytics page. `data_quality` says what the totals leave out. An account without access to Analytics gets a 404.  Needs the `read:analytics` scope.
+
+        Args:
+            interval: How long each period is: a trading `day` (the default), a `week` from Sunday to Saturday, or a `month`.
+            date_range: Only trades of this range of trading days, in the timezone of the person: today, yesterday, this_week, last_week, this_month, last_month, last_7_days, last_30_days, last_60_days, last_90_days, this_quarter, last_quarter, this_year, last_year, custom, all_time. Left out, `today`, or `custom` when dates are sent. `custom` needs `start_date` and `end_date`. A trade counts on the trading day it closed: a futures trade closed after the session opens in the evening counts on the next day.
+            start_date: The first day of a `custom` range, as YYYY-MM-DD.
+            end_date: The last day of a `custom` range, as YYYY-MM-DD. It is part of the range.
+            connection_account_id: Only trades of this connection account.
+            mode: The mode of `connection_account_id`: `paper` or `live`. Needed only for a connection account that holds both, and refused without `connection_account_id`.
+            strategy_id: Only trades this strategy opened or closed.
+            subscription_id: Only trades this subscription opened or closed.
+            asset_class: Only trades of this asset class: us_equity, option, index_options, futures, forex, crypto. `option` leaves out index options, which are `index_options`.
+            symbols: Only trades of these symbols: a comma separated list of at most 100, each exactly as the trades name it (`SPY,MNQZ2026`). A symbol with no trades matches none.
+            side: `buy` for long trades, `sell` for short trades.
+            sentiment: `bullish` for long stock and calls, `bearish` for short stock and puts.
+            status: Only `open`, `closed` or `expired` trades. The range does not apply to `open` trades, which have no exit.
+            pending_settlement: True for only the expired options that wait for their settlement, on every date. It overrides `status`, and their P&L is not known.
+            timeout: Seconds this call may take, headers and body together (or a `(connect, read)` pair), instead of the client's. `None` keeps the client's.
+            headers: Extra request headers for this call only (a trace id, for example). `Authorization`, `Content-Type`, `Accept`, `User-Agent`, `Idempotency-Key` and `Host` cannot be replaced.
+            on_response: Called with the status and headers (`ResponseInfo`) of the final answer, an error status included.
+        """
+        return await run(self._sync.get_calendar, interval=interval, date_range=date_range, start_date=start_date, end_date=end_date, connection_account_id=connection_account_id, mode=mode, strategy_id=strategy_id, subscription_id=subscription_id, asset_class=asset_class, symbols=symbols, side=side, sentiment=sentiment, status=status, pending_settlement=pending_settlement, timeout=timeout, headers=headers, on_response=on_response)
+
+    async def get_cumulative_pnl(self, *, date_range: Optional[DateRange] = None, start_date: Optional[str] = None, end_date: Optional[str] = None, connection_account_id: Optional[Union[str, UUID]] = None, mode: Optional[TradingMode] = None, strategy_id: Optional[Union[str, UUID]] = None, subscription_id: Optional[Union[str, UUID]] = None, asset_class: Optional[AnalyticsAssetClass] = None, symbols: Optional[Union[str, Sequence[str]]] = None, side: Optional[OrderSide] = None, sentiment: Optional[AnalyticsSentiment] = None, status: Optional[AnalyticsTradeStatus] = None, pending_settlement: Optional[bool] = None, timeout: Optional[Timeout] = None, headers: Optional[Mapping[str, str]] = None, on_response: Optional[Callable[[ResponseInfo], Optional[Awaitable[None]]]] = None) -> AnalyticsCumulativePnl:
+        """Get the cumulative P&L
+
+        The cumulative P&L chart of the Analytics page: the closed trades of each trading day, or of each hour for a range of one day, and the running total of their net P&L. It is not an equity curve: open positions, deposits and withdrawals are not in it. The filters are the ones of the Analytics page. `data_quality` says what the totals leave out. An account without access to Analytics gets a 404.  Needs the `read:analytics` scope.
+
+        Args:
+            date_range: Only trades of this range of trading days, in the timezone of the person: today, yesterday, this_week, last_week, this_month, last_month, last_7_days, last_30_days, last_60_days, last_90_days, this_quarter, last_quarter, this_year, last_year, custom, all_time. Left out, `today`, or `custom` when dates are sent. `custom` needs `start_date` and `end_date`. A trade counts on the trading day it closed: a futures trade closed after the session opens in the evening counts on the next day.
+            start_date: The first day of a `custom` range, as YYYY-MM-DD.
+            end_date: The last day of a `custom` range, as YYYY-MM-DD. It is part of the range.
+            connection_account_id: Only trades of this connection account.
+            mode: The mode of `connection_account_id`: `paper` or `live`. Needed only for a connection account that holds both, and refused without `connection_account_id`.
+            strategy_id: Only trades this strategy opened or closed.
+            subscription_id: Only trades this subscription opened or closed.
+            asset_class: Only trades of this asset class: us_equity, option, index_options, futures, forex, crypto. `option` leaves out index options, which are `index_options`.
+            symbols: Only trades of these symbols: a comma separated list of at most 100, each exactly as the trades name it (`SPY,MNQZ2026`). A symbol with no trades matches none.
+            side: `buy` for long trades, `sell` for short trades.
+            sentiment: `bullish` for long stock and calls, `bearish` for short stock and puts.
+            status: Only `open`, `closed` or `expired` trades. The range does not apply to `open` trades, which have no exit.
+            pending_settlement: True for only the expired options that wait for their settlement, on every date. It overrides `status`, and their P&L is not known.
+            timeout: Seconds this call may take, headers and body together (or a `(connect, read)` pair), instead of the client's. `None` keeps the client's.
+            headers: Extra request headers for this call only (a trace id, for example). `Authorization`, `Content-Type`, `Accept`, `User-Agent`, `Idempotency-Key` and `Host` cannot be replaced.
+            on_response: Called with the status and headers (`ResponseInfo`) of the final answer, an error status included.
+        """
+        return await run(self._sync.get_cumulative_pnl, date_range=date_range, start_date=start_date, end_date=end_date, connection_account_id=connection_account_id, mode=mode, strategy_id=strategy_id, subscription_id=subscription_id, asset_class=asset_class, symbols=symbols, side=side, sentiment=sentiment, status=status, pending_settlement=pending_settlement, timeout=timeout, headers=headers, on_response=on_response)
+
+    async def get_summary(self, *, date_range: Optional[DateRange] = None, start_date: Optional[str] = None, end_date: Optional[str] = None, connection_account_id: Optional[Union[str, UUID]] = None, mode: Optional[TradingMode] = None, strategy_id: Optional[Union[str, UUID]] = None, subscription_id: Optional[Union[str, UUID]] = None, asset_class: Optional[AnalyticsAssetClass] = None, symbols: Optional[Union[str, Sequence[str]]] = None, side: Optional[OrderSide] = None, sentiment: Optional[AnalyticsSentiment] = None, status: Optional[AnalyticsTradeStatus] = None, pending_settlement: Optional[bool] = None, timeout: Optional[Timeout] = None, headers: Optional[Mapping[str, str]] = None, on_response: Optional[Callable[[ResponseInfo], Optional[Awaitable[None]]]] = None) -> AnalyticsSummary:
+        """Get the analytics summary
+
+        Every metric of the Analytics page for the closed trades of a range (today when none is sent), and the net P&L by the hour the trades were entered. The trades are worked out from the fills at your brokers. The filters are the ones of the Analytics page. `data_quality` says what the totals leave out. Past results do not predict future results. An account without access to Analytics gets a 404.  Needs the `read:analytics` scope.
+
+        Args:
+            date_range: Only trades of this range of trading days, in the timezone of the person: today, yesterday, this_week, last_week, this_month, last_month, last_7_days, last_30_days, last_60_days, last_90_days, this_quarter, last_quarter, this_year, last_year, custom, all_time. Left out, `today`, or `custom` when dates are sent. `custom` needs `start_date` and `end_date`. A trade counts on the trading day it closed: a futures trade closed after the session opens in the evening counts on the next day.
+            start_date: The first day of a `custom` range, as YYYY-MM-DD.
+            end_date: The last day of a `custom` range, as YYYY-MM-DD. It is part of the range.
+            connection_account_id: Only trades of this connection account.
+            mode: The mode of `connection_account_id`: `paper` or `live`. Needed only for a connection account that holds both, and refused without `connection_account_id`.
+            strategy_id: Only trades this strategy opened or closed.
+            subscription_id: Only trades this subscription opened or closed.
+            asset_class: Only trades of this asset class: us_equity, option, index_options, futures, forex, crypto. `option` leaves out index options, which are `index_options`.
+            symbols: Only trades of these symbols: a comma separated list of at most 100, each exactly as the trades name it (`SPY,MNQZ2026`). A symbol with no trades matches none.
+            side: `buy` for long trades, `sell` for short trades.
+            sentiment: `bullish` for long stock and calls, `bearish` for short stock and puts.
+            status: Only `open`, `closed` or `expired` trades. The range does not apply to `open` trades, which have no exit.
+            pending_settlement: True for only the expired options that wait for their settlement, on every date. It overrides `status`, and their P&L is not known.
+            timeout: Seconds this call may take, headers and body together (or a `(connect, read)` pair), instead of the client's. `None` keeps the client's.
+            headers: Extra request headers for this call only (a trace id, for example). `Authorization`, `Content-Type`, `Accept`, `User-Agent`, `Idempotency-Key` and `Host` cannot be replaced.
+            on_response: Called with the status and headers (`ResponseInfo`) of the final answer, an error status included.
+        """
+        return await run(self._sync.get_summary, date_range=date_range, start_date=start_date, end_date=end_date, connection_account_id=connection_account_id, mode=mode, strategy_id=strategy_id, subscription_id=subscription_id, asset_class=asset_class, symbols=symbols, side=side, sentiment=sentiment, status=status, pending_settlement=pending_settlement, timeout=timeout, headers=headers, on_response=on_response)
+
+    async def get_trade(self, trade_id: Union[str, UUID], *, timeout: Optional[Timeout] = None, headers: Optional[Mapping[str, str]] = None, on_response: Optional[Callable[[ResponseInfo], Optional[Awaitable[None]]]] = None) -> AnalyticsTrade:
+        """Get an analytics trade
+
+        One trade of the Analytics page. A trade gets a new id when Analytics works it out again, so an id that was read before can be a 404 later: list the trades again. An account without access to Analytics gets a 404.  Needs the `read:analytics` scope.
+
+        Args:
+            trade_id: The id of the trade.
+            timeout: Seconds this call may take, headers and body together (or a `(connect, read)` pair), instead of the client's. `None` keeps the client's.
+            headers: Extra request headers for this call only (a trace id, for example). `Authorization`, `Content-Type`, `Accept`, `User-Agent`, `Idempotency-Key` and `Host` cannot be replaced.
+            on_response: Called with the status and headers (`ResponseInfo`) of the final answer, an error status included.
+        """
+        return await run(self._sync.get_trade, trade_id=trade_id, timeout=timeout, headers=headers, on_response=on_response)
+
+    async def list_trades(self, *, order_by: Optional[str] = None, date_range: Optional[DateRange] = None, start_date: Optional[str] = None, end_date: Optional[str] = None, connection_account_id: Optional[Union[str, UUID]] = None, mode: Optional[TradingMode] = None, strategy_id: Optional[Union[str, UUID]] = None, subscription_id: Optional[Union[str, UUID]] = None, asset_class: Optional[AnalyticsAssetClass] = None, symbols: Optional[Union[str, Sequence[str]]] = None, side: Optional[OrderSide] = None, sentiment: Optional[AnalyticsSentiment] = None, status: Optional[AnalyticsTradeStatus] = None, pending_settlement: Optional[bool] = None, fields: Optional[str] = None, limit: Optional[int] = None, cursor: Optional[str] = None, timeout: Optional[Timeout] = None, headers: Optional[Mapping[str, str]] = None, on_response: Optional[Callable[[ResponseInfo], Optional[Awaitable[None]]]] = None) -> AnalyticsTradeList:
+        """List analytics trades
+
+        The trades list of the Analytics page: round trips worked out from the fills at your brokers, with their P&L, fees, orders, strategies and fills. They are not the trades of `GET /v1/trades`, which are what a signal became. The filters are the ones of the Analytics page, and the range is today when none is sent. Read `data_quality` of `GET /v1/analytics/summary` with the same filters for what the list leaves out. Send `fields` to get only some of the members of each trade. An account without access to Analytics gets a 404.  Needs the `read:analytics` scope.
+
+        Args:
+            order_by: How to order the trades: `newest` (the default) or `oldest` by exit, else entry; `highest_pnl` or `lowest_pnl` by net P&L, with open trades last; or `symbol`.
+            date_range: Only trades of this range of trading days, in the timezone of the person: today, yesterday, this_week, last_week, this_month, last_month, last_7_days, last_30_days, last_60_days, last_90_days, this_quarter, last_quarter, this_year, last_year, custom, all_time. Left out, `today`, or `custom` when dates are sent. `custom` needs `start_date` and `end_date`. A trade counts on the trading day it closed: a futures trade closed after the session opens in the evening counts on the next day.
+            start_date: The first day of a `custom` range, as YYYY-MM-DD.
+            end_date: The last day of a `custom` range, as YYYY-MM-DD. It is part of the range.
+            connection_account_id: Only trades of this connection account.
+            mode: The mode of `connection_account_id`: `paper` or `live`. Needed only for a connection account that holds both, and refused without `connection_account_id`.
+            strategy_id: Only trades this strategy opened or closed.
+            subscription_id: Only trades this subscription opened or closed.
+            asset_class: Only trades of this asset class: us_equity, option, index_options, futures, forex, crypto. `option` leaves out index options, which are `index_options`.
+            symbols: Only trades of these symbols: a comma separated list of at most 100, each exactly as the trades name it (`SPY,MNQZ2026`). A symbol with no trades matches none.
+            side: `buy` for long trades, `sell` for short trades.
+            sentiment: `bullish` for long stock and calls, `bearish` for short stock and puts.
+            status: Only `open`, `closed` or `expired` trades. The range does not apply to `open` trades, which have no exit.
+            pending_settlement: True for only the expired options that wait for their settlement, on every date. It overrides `status`, and their P&L is not known.
+            fields: Only these members of each of the trades: a comma separated list of top-level member names (id, connection_account_id, mode, symbol, asset_class, side, sentiment, status, settlement_pending, exit_not_found, quantity, entry_at, exit_at, entry_price, exit_price, gross_pnl, net_pnl, roi_percent, duration_seconds, commissions, fees, financing, quote_currency, quote_gross_pnl, entry_order_id, exit_order_id, entry_strategy_id, exit_strategy_id, entry_subscription_id, exit_subscription_id, entry_leg, exit_leg, entry_delivery, exit_delivery, settlement, app_url). `id` is always included. A name that is not a member is a 422 that lists them. Left out, every member. Send it with every page: the cursor does not carry it. A member left out is not worked out, so a list of `id` and `name` is lighter than the full one.
+            limit: How many items one page holds.
+            cursor: The cursor a previous page returned as `next_cursor`.
+            timeout: Seconds this call may take, headers and body together (or a `(connect, read)` pair), instead of the client's. `None` keeps the client's.
+            headers: Extra request headers for this call only (a trace id, for example). `Authorization`, `Content-Type`, `Accept`, `User-Agent`, `Idempotency-Key` and `Host` cannot be replaced.
+            on_response: Called with the status and headers (`ResponseInfo`) of the final answer, an error status included.
+        """
+        return await run(self._sync.list_trades, order_by=order_by, date_range=date_range, start_date=start_date, end_date=end_date, connection_account_id=connection_account_id, mode=mode, strategy_id=strategy_id, subscription_id=subscription_id, asset_class=asset_class, symbols=symbols, side=side, sentiment=sentiment, status=status, pending_settlement=pending_settlement, fields=fields, limit=limit, cursor=cursor, timeout=timeout, headers=headers, on_response=on_response)
+
+    async def list_trades_all(self, *, order_by: Optional[str] = None, date_range: Optional[DateRange] = None, start_date: Optional[str] = None, end_date: Optional[str] = None, connection_account_id: Optional[Union[str, UUID]] = None, mode: Optional[TradingMode] = None, strategy_id: Optional[Union[str, UUID]] = None, subscription_id: Optional[Union[str, UUID]] = None, asset_class: Optional[AnalyticsAssetClass] = None, symbols: Optional[Union[str, Sequence[str]]] = None, side: Optional[OrderSide] = None, sentiment: Optional[AnalyticsSentiment] = None, status: Optional[AnalyticsTradeStatus] = None, pending_settlement: Optional[bool] = None, fields: Optional[str] = None, limit: Optional[int] = None, timeout: Optional[Timeout] = None, headers: Optional[Mapping[str, str]] = None, on_response: Optional[Callable[[ResponseInfo], Optional[Awaitable[None]]]] = None) -> AsyncIterator[AnalyticsTrade]:
+        """List analytics trades, every page
+
+        Follows `next_cursor` until `has_more` is false, so the iteration yields every item.
+
+        The trades list of the Analytics page: round trips worked out from the fills at your brokers, with their P&L, fees, orders, strategies and fills. They are not the trades of `GET /v1/trades`, which are what a signal became. The filters are the ones of the Analytics page, and the range is today when none is sent. Read `data_quality` of `GET /v1/analytics/summary` with the same filters for what the list leaves out. Send `fields` to get only some of the members of each trade. An account without access to Analytics gets a 404.  Needs the `read:analytics` scope.
+
+        Args:
+            order_by: How to order the trades: `newest` (the default) or `oldest` by exit, else entry; `highest_pnl` or `lowest_pnl` by net P&L, with open trades last; or `symbol`.
+            date_range: Only trades of this range of trading days, in the timezone of the person: today, yesterday, this_week, last_week, this_month, last_month, last_7_days, last_30_days, last_60_days, last_90_days, this_quarter, last_quarter, this_year, last_year, custom, all_time. Left out, `today`, or `custom` when dates are sent. `custom` needs `start_date` and `end_date`. A trade counts on the trading day it closed: a futures trade closed after the session opens in the evening counts on the next day.
+            start_date: The first day of a `custom` range, as YYYY-MM-DD.
+            end_date: The last day of a `custom` range, as YYYY-MM-DD. It is part of the range.
+            connection_account_id: Only trades of this connection account.
+            mode: The mode of `connection_account_id`: `paper` or `live`. Needed only for a connection account that holds both, and refused without `connection_account_id`.
+            strategy_id: Only trades this strategy opened or closed.
+            subscription_id: Only trades this subscription opened or closed.
+            asset_class: Only trades of this asset class: us_equity, option, index_options, futures, forex, crypto. `option` leaves out index options, which are `index_options`.
+            symbols: Only trades of these symbols: a comma separated list of at most 100, each exactly as the trades name it (`SPY,MNQZ2026`). A symbol with no trades matches none.
+            side: `buy` for long trades, `sell` for short trades.
+            sentiment: `bullish` for long stock and calls, `bearish` for short stock and puts.
+            status: Only `open`, `closed` or `expired` trades. The range does not apply to `open` trades, which have no exit.
+            pending_settlement: True for only the expired options that wait for their settlement, on every date. It overrides `status`, and their P&L is not known.
+            fields: Only these members of each of the trades: a comma separated list of top-level member names (id, connection_account_id, mode, symbol, asset_class, side, sentiment, status, settlement_pending, exit_not_found, quantity, entry_at, exit_at, entry_price, exit_price, gross_pnl, net_pnl, roi_percent, duration_seconds, commissions, fees, financing, quote_currency, quote_gross_pnl, entry_order_id, exit_order_id, entry_strategy_id, exit_strategy_id, entry_subscription_id, exit_subscription_id, entry_leg, exit_leg, entry_delivery, exit_delivery, settlement, app_url). `id` is always included. A name that is not a member is a 422 that lists them. Left out, every member. Send it with every page: the cursor does not carry it. A member left out is not worked out, so a list of `id` and `name` is lighter than the full one.
+            limit: How many items one page holds.
+            timeout: Seconds this call may take, headers and body together (or a `(connect, read)` pair), instead of the client's. `None` keeps the client's.
+            headers: Extra request headers for this call only (a trace id, for example). `Authorization`, `Content-Type`, `Accept`, `User-Agent`, `Idempotency-Key` and `Host` cannot be replaced.
+            on_response: Called with the status and headers (`ResponseInfo`) of the final answer, an error status included.
+        """
+        cursor: Optional[str] = None
+        while True:
+            page = await self.list_trades(order_by=order_by, date_range=date_range, start_date=start_date, end_date=end_date, connection_account_id=connection_account_id, mode=mode, strategy_id=strategy_id, subscription_id=subscription_id, asset_class=asset_class, symbols=symbols, side=side, sentiment=sentiment, status=status, pending_settlement=pending_settlement, fields=fields, limit=limit, cursor=cursor, timeout=timeout, headers=headers, on_response=on_response)
+            for item in page.data:
+                yield item
+            next_cursor = page.pagination.next_cursor
+            if not page.pagination.has_more or not next_cursor or next_cursor == cursor:
+                return
+            cursor = next_cursor
 
 
 class Bars:
@@ -1009,7 +1426,7 @@ class ConnectionAccounts:
     def get_broker_account(self, account_id: Union[str, UUID], *, mode: Optional[TradingMode] = None, timeout: Optional[Timeout] = None, headers: Optional[Mapping[str, str]] = None, on_response: Optional[Callable[[ResponseInfo], None]] = None) -> BrokerAccount:
         """Get the broker account
 
-        The broker's own live view of the account of a connection account: its type, cash, equity, buying power and the balance per currency, read from the broker now (never cached, so it counts against the broker read limit of 60 requests a minute for each connection account, shared by every token and app of the account). Every amount is a decimal string in US dollars. A figure the broker does not report is null, never a zero that reads as an empty account: `cash` for a broker that does not report cash, `previous_equity` for one that does not report the day's P&L of the account, `unrealized_pl` for one that does not send the open P&L with the account (add up the `unrealized_pl` of its positions instead), `opened_at` for one that does not send the date, `buying_power` for one that does not report buying power. A broker that reports neither cash nor buying power is a 422.  Needs the `read:trading` scope.
+        The broker's own live view of the account of a connection account: its type, cash, equity, buying power and the balance per currency, read from the broker now (never cached, so it counts against the broker read limit of 60 requests a minute for each connection account, shared by every token and app of the account). Every amount is a decimal string in US dollars. A figure the broker does not report is null, never a zero that reads as an empty account: `cash` for a broker that does not report cash, `previous_equity` for one that does not report the day's P&L of the account, `unrealized_pl` for one that does not send the open P&L with the account (add up the `unrealized_pl` of its positions instead), `opened_at` for one that does not send the date, `buying_power` for one that does not report buying power. ProjectX and the prop firms on it report the balance alone, as `equity`. An account the broker does not list is a 422.  Needs the `read:trading` scope.
 
         Args:
             account_id: The id of the connection account.
@@ -1410,7 +1827,7 @@ class AsyncConnectionAccounts:
     async def get_broker_account(self, account_id: Union[str, UUID], *, mode: Optional[TradingMode] = None, timeout: Optional[Timeout] = None, headers: Optional[Mapping[str, str]] = None, on_response: Optional[Callable[[ResponseInfo], Optional[Awaitable[None]]]] = None) -> BrokerAccount:
         """Get the broker account
 
-        The broker's own live view of the account of a connection account: its type, cash, equity, buying power and the balance per currency, read from the broker now (never cached, so it counts against the broker read limit of 60 requests a minute for each connection account, shared by every token and app of the account). Every amount is a decimal string in US dollars. A figure the broker does not report is null, never a zero that reads as an empty account: `cash` for a broker that does not report cash, `previous_equity` for one that does not report the day's P&L of the account, `unrealized_pl` for one that does not send the open P&L with the account (add up the `unrealized_pl` of its positions instead), `opened_at` for one that does not send the date, `buying_power` for one that does not report buying power. A broker that reports neither cash nor buying power is a 422.  Needs the `read:trading` scope.
+        The broker's own live view of the account of a connection account: its type, cash, equity, buying power and the balance per currency, read from the broker now (never cached, so it counts against the broker read limit of 60 requests a minute for each connection account, shared by every token and app of the account). Every amount is a decimal string in US dollars. A figure the broker does not report is null, never a zero that reads as an empty account: `cash` for a broker that does not report cash, `previous_equity` for one that does not report the day's P&L of the account, `unrealized_pl` for one that does not send the open P&L with the account (add up the `unrealized_pl` of its positions instead), `opened_at` for one that does not send the date, `buying_power` for one that does not report buying power. ProjectX and the prop firms on it report the balance alone, as `equity`. An account the broker does not list is a 422.  Needs the `read:trading` scope.
 
         Args:
             account_id: The id of the connection account.
@@ -2322,6 +2739,84 @@ class AsyncConnections:
         return await run(self._sync.preview_lock_many, body=body, timeout=timeout, headers=headers, on_response=on_response)
 
 
+class Market:
+    """The "Market" operations: `client.market`."""
+
+    def __init__(self, transport: Transport) -> None:
+        self._api = MarketApi(transport)
+
+    def __repr__(self) -> str:
+        return "<Market>"
+
+    def get_calendar(self, asset_class: MarketAssetClass, *, start_date: Optional[str] = None, end_date: Optional[str] = None, timeout: Optional[Timeout] = None, headers: Optional[Mapping[str, str]] = None, on_response: Optional[Callable[[ResponseInfo], None]] = None) -> MarketCalendar:
+        """Get the market calendar
+
+        The trading days of a market in a range of dates, oldest first, each with its pre-market, regular (`core`) and after-hours (`post`) times. A day the market does not trade on is not listed, so a weekday that is missing is a holiday. A day that closes early has `early_close: true` and its real times. Stocks and options follow the holidays and early closes of the US exchanges, updated once a day. The holidays are known for past days too. Early closes are not known for days before TradersPost began to keep them, nor further ahead than they are announced (about a year): `early_close` is `null` there and the times are those of a full day. Futures, forex and crypto follow their regular weekly hours: Sunday to Friday, 17:00 to 16:00 in Chicago, for futures (CME Globex; some products trade shorter hours); Sunday 17:00 to Friday 17:00 in New York for forex; and around the clock, in UTC days, for crypto. Holidays of futures and forex are not covered, which `holidays_covered` says.  Needs the `read:trading` scope.
+
+        Args:
+            asset_class: The market, named by what trades on it: us_equity (US stocks and ETFs), option (stock options), futures, crypto, crypto_futures or forex.
+            start_date: The first date, as YYYY-MM-DD, from 2001-01-01 on. Left out, today in the `timezone` of the market.
+            end_date: The last date, as YYYY-MM-DD. The range holds at most 366 days, both dates included. Left out, a week after `start_date`.
+            timeout: Seconds this call may take, headers and body together (or a `(connect, read)` pair), instead of the client's. `None` keeps the client's.
+            headers: Extra request headers for this call only (a trace id, for example). `Authorization`, `Content-Type`, `Accept`, `User-Agent`, `Idempotency-Key` and `Host` cannot be replaced.
+            on_response: Called with the status and headers (`ResponseInfo`) of the final answer, an error status included.
+        """
+        with arguments(timeout=timeout, headers=headers, on_response=on_response):
+            return self._api.get_market_calendar(asset_class=asset_class, start_date=start_date, end_date=end_date)
+
+    def get_clock(self, asset_class: MarketAssetClass, *, timeout: Optional[Timeout] = None, headers: Optional[Mapping[str, str]] = None, on_response: Optional[Callable[[ResponseInfo], None]] = None) -> MarketClock:
+        """Get the market clock
+
+        Whether a market is open now: `phase` is `core` in the regular session, `pre` and `post` in the pre-market and after-hours of stocks, and `closed` otherwise. It also says when the phase ends, whether today is a trading day, and when the regular session next opens and closes. Holidays and early closes of stocks and options are taken into account. Futures and forex follow their regular weekly hours, so on a holiday the clock can say they are open when they are not: `holidays_covered` is false for them. Crypto never closes.  Needs the `read:trading` scope.
+
+        Args:
+            asset_class: The market, named by what trades on it: us_equity (US stocks and ETFs), option (stock options), futures, crypto, crypto_futures or forex.
+            timeout: Seconds this call may take, headers and body together (or a `(connect, read)` pair), instead of the client's. `None` keeps the client's.
+            headers: Extra request headers for this call only (a trace id, for example). `Authorization`, `Content-Type`, `Accept`, `User-Agent`, `Idempotency-Key` and `Host` cannot be replaced.
+            on_response: Called with the status and headers (`ResponseInfo`) of the final answer, an error status included.
+        """
+        with arguments(timeout=timeout, headers=headers, on_response=on_response):
+            return self._api.get_market_clock(asset_class=asset_class)
+
+
+class AsyncMarket:
+    """The "Market" operations as coroutines, `client.market` of an `AsyncClient`. Each awaits its request on the event loop, so cancelling it aborts the request."""
+
+    def __init__(self, sync: Market) -> None:
+        self._sync = sync
+
+    def __repr__(self) -> str:
+        return "<AsyncMarket>"
+
+    async def get_calendar(self, asset_class: MarketAssetClass, *, start_date: Optional[str] = None, end_date: Optional[str] = None, timeout: Optional[Timeout] = None, headers: Optional[Mapping[str, str]] = None, on_response: Optional[Callable[[ResponseInfo], Optional[Awaitable[None]]]] = None) -> MarketCalendar:
+        """Get the market calendar
+
+        The trading days of a market in a range of dates, oldest first, each with its pre-market, regular (`core`) and after-hours (`post`) times. A day the market does not trade on is not listed, so a weekday that is missing is a holiday. A day that closes early has `early_close: true` and its real times. Stocks and options follow the holidays and early closes of the US exchanges, updated once a day. The holidays are known for past days too. Early closes are not known for days before TradersPost began to keep them, nor further ahead than they are announced (about a year): `early_close` is `null` there and the times are those of a full day. Futures, forex and crypto follow their regular weekly hours: Sunday to Friday, 17:00 to 16:00 in Chicago, for futures (CME Globex; some products trade shorter hours); Sunday 17:00 to Friday 17:00 in New York for forex; and around the clock, in UTC days, for crypto. Holidays of futures and forex are not covered, which `holidays_covered` says.  Needs the `read:trading` scope.
+
+        Args:
+            asset_class: The market, named by what trades on it: us_equity (US stocks and ETFs), option (stock options), futures, crypto, crypto_futures or forex.
+            start_date: The first date, as YYYY-MM-DD, from 2001-01-01 on. Left out, today in the `timezone` of the market.
+            end_date: The last date, as YYYY-MM-DD. The range holds at most 366 days, both dates included. Left out, a week after `start_date`.
+            timeout: Seconds this call may take, headers and body together (or a `(connect, read)` pair), instead of the client's. `None` keeps the client's.
+            headers: Extra request headers for this call only (a trace id, for example). `Authorization`, `Content-Type`, `Accept`, `User-Agent`, `Idempotency-Key` and `Host` cannot be replaced.
+            on_response: Called with the status and headers (`ResponseInfo`) of the final answer, an error status included.
+        """
+        return await run(self._sync.get_calendar, asset_class=asset_class, start_date=start_date, end_date=end_date, timeout=timeout, headers=headers, on_response=on_response)
+
+    async def get_clock(self, asset_class: MarketAssetClass, *, timeout: Optional[Timeout] = None, headers: Optional[Mapping[str, str]] = None, on_response: Optional[Callable[[ResponseInfo], Optional[Awaitable[None]]]] = None) -> MarketClock:
+        """Get the market clock
+
+        Whether a market is open now: `phase` is `core` in the regular session, `pre` and `post` in the pre-market and after-hours of stocks, and `closed` otherwise. It also says when the phase ends, whether today is a trading day, and when the regular session next opens and closes. Holidays and early closes of stocks and options are taken into account. Futures and forex follow their regular weekly hours, so on a holiday the clock can say they are open when they are not: `holidays_covered` is false for them. Crypto never closes.  Needs the `read:trading` scope.
+
+        Args:
+            asset_class: The market, named by what trades on it: us_equity (US stocks and ETFs), option (stock options), futures, crypto, crypto_futures or forex.
+            timeout: Seconds this call may take, headers and body together (or a `(connect, read)` pair), instead of the client's. `None` keeps the client's.
+            headers: Extra request headers for this call only (a trace id, for example). `Authorization`, `Content-Type`, `Accept`, `User-Agent`, `Idempotency-Key` and `Host` cannot be replaced.
+            on_response: Called with the status and headers (`ResponseInfo`) of the final answer, an error status included.
+        """
+        return await run(self._sync.get_clock, asset_class=asset_class, timeout=timeout, headers=headers, on_response=on_response)
+
+
 class Options:
     """The "Options" operations: `client.options`."""
 
@@ -2469,7 +2964,7 @@ class Orders:
     def cancel_all(self, account_id: Union[str, UUID], *, mode: Optional[TradingMode] = None, symbols: Optional[Union[str, Sequence[str]]] = None, asset_classes: Optional[Union[str, Sequence[str]]] = None, idempotency_key: Optional[str] = None, timeout: Optional[Timeout] = None, headers: Optional[Mapping[str, str]] = None, on_response: Optional[Callable[[ResponseInfo], None]] = None) -> OrdersCancel:
         """Cancel the open orders of a connection account
 
-        Asks the broker to cancel every open order of the account (a broker with one cancel-everything call gets that one call when no filter is sent, whatever the number of orders; any other broker is sent one request per order, all started together before any answer is read, and more than 5 matching orders is a 422 `too_many_orders` with nothing sent: send `symbols` to cancel fewer at a time, and a dry run is refused the same way), or only the open orders in the `symbols` and `asset_classes` you name (both given: an order must match both, so `symbols=AAPL&asset_classes=crypto` matches nothing, as AAPL is a stock). A list that is sent but empty (`symbols=`) is a 422, never read as every order. A filter that matches no open order cancels nothing and answers `applied`. It needs the write scope of the side the account trades in (`write:trading:paper` or `write:trading:live`). The Idempotency-Key is optional: send one when you may retry. A cancel the broker accepted is not the same as an order that is gone: read the open orders to confirm, and an order in `failed` may still be working at the broker. A cancel is harmless to repeat, so a call that fails does not use its key up (the same key runs again, and cancels only what is still open) except after a lost connection to our database, whose answer says the key is kept. If an error stops the cancel half way the answer is still 200 with `stopped` true: the orders in `canceled_order_ids` were accepted, those in `unknown_order_ids` may have been canceled, those in `not_attempted_order_ids` were not sent, and, as for any 200, the same key replays that answer. Read the open orders, then cancel what remains with a new key. With `preview_cancel_all` it lists the open orders a cancel would act on and cancels nothing; a dry run needs no key and, as it reads the broker, counts against the broker read rate limit.  Needs, by what the call acts on, one of: `write:trading:paper`; `write:trading:live`.
+        Asks the broker to cancel every open order of the account (a broker with one cancel-everything call gets that one call when no filter is sent, whatever the number of orders; any other broker is sent one request per order, all started together before any answer is read, and more than 5 matching orders is a 422 `too_many_orders` with nothing sent: send `symbols` to cancel fewer at a time, and a dry run is refused the same way), or only the open orders in the `symbols` and `asset_classes` you name (both given: an order must match both, so `symbols=AAPL&asset_classes=crypto` matches nothing, as AAPL is a stock). A list that is sent but empty (`symbols=`) is a 422, never read as every order. A filter that matches no open order cancels nothing and answers `applied`. It needs the write scope of the side the account trades in (`write:trading:paper` or `write:trading:live`). The Idempotency-Key is optional: send one when you may retry. A cancel the broker accepted is not the same as an order that is gone: read the open orders to confirm, and an order in `failed` may still be working at the broker. When the broker refuses the cancel of one order, the order is read once, and one it has canceled itself (the stop loss that goes with a canceled take profit) counts as canceled. A cancel is harmless to repeat, so a call that fails does not use its key up (the same key runs again, and cancels only what is still open) except after a lost connection to our database, whose answer says the key is kept. If an error stops the cancel half way the answer is still 200 with `stopped` true: the orders in `canceled_order_ids` were accepted, those in `unknown_order_ids` may have been canceled, those in `not_attempted_order_ids` were not sent, and, as for any 200, the same key replays that answer. Read the open orders, then cancel what remains with a new key. With `preview_cancel_all` it lists the open orders a cancel would act on and cancels nothing; a dry run needs no key and, as it reads the broker, counts against the broker read rate limit.  Needs, by what the call acts on, one of: `write:trading:paper`; `write:trading:live`.
 
         Args:
             account_id: The id of the connection account.
@@ -2493,7 +2988,7 @@ class Orders:
 
         Nothing is changed: this answers what cancel_all would do.
 
-        Asks the broker to cancel every open order of the account (a broker with one cancel-everything call gets that one call when no filter is sent, whatever the number of orders; any other broker is sent one request per order, all started together before any answer is read, and more than 5 matching orders is a 422 `too_many_orders` with nothing sent: send `symbols` to cancel fewer at a time, and a dry run is refused the same way), or only the open orders in the `symbols` and `asset_classes` you name (both given: an order must match both, so `symbols=AAPL&asset_classes=crypto` matches nothing, as AAPL is a stock). A list that is sent but empty (`symbols=`) is a 422, never read as every order. A filter that matches no open order cancels nothing and answers `applied`. It needs the write scope of the side the account trades in (`write:trading:paper` or `write:trading:live`). The Idempotency-Key is optional: send one when you may retry. A cancel the broker accepted is not the same as an order that is gone: read the open orders to confirm, and an order in `failed` may still be working at the broker. A cancel is harmless to repeat, so a call that fails does not use its key up (the same key runs again, and cancels only what is still open) except after a lost connection to our database, whose answer says the key is kept. If an error stops the cancel half way the answer is still 200 with `stopped` true: the orders in `canceled_order_ids` were accepted, those in `unknown_order_ids` may have been canceled, those in `not_attempted_order_ids` were not sent, and, as for any 200, the same key replays that answer. Read the open orders, then cancel what remains with a new key. With `preview_cancel_all` it lists the open orders a cancel would act on and cancels nothing; a dry run needs no key and, as it reads the broker, counts against the broker read rate limit.  Needs, by what the call acts on, one of: `write:trading:paper`; `write:trading:live`.
+        Asks the broker to cancel every open order of the account (a broker with one cancel-everything call gets that one call when no filter is sent, whatever the number of orders; any other broker is sent one request per order, all started together before any answer is read, and more than 5 matching orders is a 422 `too_many_orders` with nothing sent: send `symbols` to cancel fewer at a time, and a dry run is refused the same way), or only the open orders in the `symbols` and `asset_classes` you name (both given: an order must match both, so `symbols=AAPL&asset_classes=crypto` matches nothing, as AAPL is a stock). A list that is sent but empty (`symbols=`) is a 422, never read as every order. A filter that matches no open order cancels nothing and answers `applied`. It needs the write scope of the side the account trades in (`write:trading:paper` or `write:trading:live`). The Idempotency-Key is optional: send one when you may retry. A cancel the broker accepted is not the same as an order that is gone: read the open orders to confirm, and an order in `failed` may still be working at the broker. When the broker refuses the cancel of one order, the order is read once, and one it has canceled itself (the stop loss that goes with a canceled take profit) counts as canceled. A cancel is harmless to repeat, so a call that fails does not use its key up (the same key runs again, and cancels only what is still open) except after a lost connection to our database, whose answer says the key is kept. If an error stops the cancel half way the answer is still 200 with `stopped` true: the orders in `canceled_order_ids` were accepted, those in `unknown_order_ids` may have been canceled, those in `not_attempted_order_ids` were not sent, and, as for any 200, the same key replays that answer. Read the open orders, then cancel what remains with a new key. With `preview_cancel_all` it lists the open orders a cancel would act on and cancels nothing; a dry run needs no key and, as it reads the broker, counts against the broker read rate limit.  Needs, by what the call acts on, one of: `write:trading:paper`; `write:trading:live`.
 
         Args:
             account_id: The id of the connection account.
@@ -2704,7 +3199,7 @@ class AsyncOrders:
     async def cancel_all(self, account_id: Union[str, UUID], *, mode: Optional[TradingMode] = None, symbols: Optional[Union[str, Sequence[str]]] = None, asset_classes: Optional[Union[str, Sequence[str]]] = None, idempotency_key: Optional[str] = None, timeout: Optional[Timeout] = None, headers: Optional[Mapping[str, str]] = None, on_response: Optional[Callable[[ResponseInfo], Optional[Awaitable[None]]]] = None) -> OrdersCancel:
         """Cancel the open orders of a connection account
 
-        Asks the broker to cancel every open order of the account (a broker with one cancel-everything call gets that one call when no filter is sent, whatever the number of orders; any other broker is sent one request per order, all started together before any answer is read, and more than 5 matching orders is a 422 `too_many_orders` with nothing sent: send `symbols` to cancel fewer at a time, and a dry run is refused the same way), or only the open orders in the `symbols` and `asset_classes` you name (both given: an order must match both, so `symbols=AAPL&asset_classes=crypto` matches nothing, as AAPL is a stock). A list that is sent but empty (`symbols=`) is a 422, never read as every order. A filter that matches no open order cancels nothing and answers `applied`. It needs the write scope of the side the account trades in (`write:trading:paper` or `write:trading:live`). The Idempotency-Key is optional: send one when you may retry. A cancel the broker accepted is not the same as an order that is gone: read the open orders to confirm, and an order in `failed` may still be working at the broker. A cancel is harmless to repeat, so a call that fails does not use its key up (the same key runs again, and cancels only what is still open) except after a lost connection to our database, whose answer says the key is kept. If an error stops the cancel half way the answer is still 200 with `stopped` true: the orders in `canceled_order_ids` were accepted, those in `unknown_order_ids` may have been canceled, those in `not_attempted_order_ids` were not sent, and, as for any 200, the same key replays that answer. Read the open orders, then cancel what remains with a new key. With `preview_cancel_all` it lists the open orders a cancel would act on and cancels nothing; a dry run needs no key and, as it reads the broker, counts against the broker read rate limit.  Needs, by what the call acts on, one of: `write:trading:paper`; `write:trading:live`.
+        Asks the broker to cancel every open order of the account (a broker with one cancel-everything call gets that one call when no filter is sent, whatever the number of orders; any other broker is sent one request per order, all started together before any answer is read, and more than 5 matching orders is a 422 `too_many_orders` with nothing sent: send `symbols` to cancel fewer at a time, and a dry run is refused the same way), or only the open orders in the `symbols` and `asset_classes` you name (both given: an order must match both, so `symbols=AAPL&asset_classes=crypto` matches nothing, as AAPL is a stock). A list that is sent but empty (`symbols=`) is a 422, never read as every order. A filter that matches no open order cancels nothing and answers `applied`. It needs the write scope of the side the account trades in (`write:trading:paper` or `write:trading:live`). The Idempotency-Key is optional: send one when you may retry. A cancel the broker accepted is not the same as an order that is gone: read the open orders to confirm, and an order in `failed` may still be working at the broker. When the broker refuses the cancel of one order, the order is read once, and one it has canceled itself (the stop loss that goes with a canceled take profit) counts as canceled. A cancel is harmless to repeat, so a call that fails does not use its key up (the same key runs again, and cancels only what is still open) except after a lost connection to our database, whose answer says the key is kept. If an error stops the cancel half way the answer is still 200 with `stopped` true: the orders in `canceled_order_ids` were accepted, those in `unknown_order_ids` may have been canceled, those in `not_attempted_order_ids` were not sent, and, as for any 200, the same key replays that answer. Read the open orders, then cancel what remains with a new key. With `preview_cancel_all` it lists the open orders a cancel would act on and cancels nothing; a dry run needs no key and, as it reads the broker, counts against the broker read rate limit.  Needs, by what the call acts on, one of: `write:trading:paper`; `write:trading:live`.
 
         Args:
             account_id: The id of the connection account.
@@ -2723,7 +3218,7 @@ class AsyncOrders:
 
         Nothing is changed: this answers what cancel_all would do.
 
-        Asks the broker to cancel every open order of the account (a broker with one cancel-everything call gets that one call when no filter is sent, whatever the number of orders; any other broker is sent one request per order, all started together before any answer is read, and more than 5 matching orders is a 422 `too_many_orders` with nothing sent: send `symbols` to cancel fewer at a time, and a dry run is refused the same way), or only the open orders in the `symbols` and `asset_classes` you name (both given: an order must match both, so `symbols=AAPL&asset_classes=crypto` matches nothing, as AAPL is a stock). A list that is sent but empty (`symbols=`) is a 422, never read as every order. A filter that matches no open order cancels nothing and answers `applied`. It needs the write scope of the side the account trades in (`write:trading:paper` or `write:trading:live`). The Idempotency-Key is optional: send one when you may retry. A cancel the broker accepted is not the same as an order that is gone: read the open orders to confirm, and an order in `failed` may still be working at the broker. A cancel is harmless to repeat, so a call that fails does not use its key up (the same key runs again, and cancels only what is still open) except after a lost connection to our database, whose answer says the key is kept. If an error stops the cancel half way the answer is still 200 with `stopped` true: the orders in `canceled_order_ids` were accepted, those in `unknown_order_ids` may have been canceled, those in `not_attempted_order_ids` were not sent, and, as for any 200, the same key replays that answer. Read the open orders, then cancel what remains with a new key. With `preview_cancel_all` it lists the open orders a cancel would act on and cancels nothing; a dry run needs no key and, as it reads the broker, counts against the broker read rate limit.  Needs, by what the call acts on, one of: `write:trading:paper`; `write:trading:live`.
+        Asks the broker to cancel every open order of the account (a broker with one cancel-everything call gets that one call when no filter is sent, whatever the number of orders; any other broker is sent one request per order, all started together before any answer is read, and more than 5 matching orders is a 422 `too_many_orders` with nothing sent: send `symbols` to cancel fewer at a time, and a dry run is refused the same way), or only the open orders in the `symbols` and `asset_classes` you name (both given: an order must match both, so `symbols=AAPL&asset_classes=crypto` matches nothing, as AAPL is a stock). A list that is sent but empty (`symbols=`) is a 422, never read as every order. A filter that matches no open order cancels nothing and answers `applied`. It needs the write scope of the side the account trades in (`write:trading:paper` or `write:trading:live`). The Idempotency-Key is optional: send one when you may retry. A cancel the broker accepted is not the same as an order that is gone: read the open orders to confirm, and an order in `failed` may still be working at the broker. When the broker refuses the cancel of one order, the order is read once, and one it has canceled itself (the stop loss that goes with a canceled take profit) counts as canceled. A cancel is harmless to repeat, so a call that fails does not use its key up (the same key runs again, and cancels only what is still open) except after a lost connection to our database, whose answer says the key is kept. If an error stops the cancel half way the answer is still 200 with `stopped` true: the orders in `canceled_order_ids` were accepted, those in `unknown_order_ids` may have been canceled, those in `not_attempted_order_ids` were not sent, and, as for any 200, the same key replays that answer. Read the open orders, then cancel what remains with a new key. With `preview_cancel_all` it lists the open orders a cancel would act on and cancels nothing; a dry run needs no key and, as it reads the broker, counts against the broker read rate limit.  Needs, by what the call acts on, one of: `write:trading:paper`; `write:trading:live`.
 
         Args:
             account_id: The id of the connection account.
@@ -2875,7 +3370,7 @@ class Positions:
     def close(self, account_id: Union[str, UUID], symbol: str, *, mode: Optional[TradingMode] = None, asset_class: Optional[AssetClass] = None, idempotency_key: Optional[str] = None, timeout: Optional[Timeout] = None, headers: Optional[Mapping[str, str]] = None, on_response: Optional[Callable[[ResponseInfo], None]] = None) -> PositionClose:
         """Close a position of a connection account
 
-        Closes the open position of the account in one symbol by sending the exit order to the broker, and answers with the position and the order as the `result`. An exit order the broker accepted is always a 200, never an error. The exit order is not read back, so its `status` is `submitted` and its fills are empty until you read the order: do not close again. It needs the write scope of the side the account trades in (`write:trading:paper` or `write:trading:live`). The Idempotency-Key is optional: send one when you may retry. **It is never retried.** Whatever the failure was after the request started, the key stays used, and the same key is then refused with 409: read the orders and positions first, and only if the position is still open send it again with a new key. A refusal before anything was sent (an account, mode or position that is not there, a broker that could not be read) says so and still keeps the key. A close of a position that another request is closing at the same moment (with another key or none) sends nothing and answers 409 `position_close_in_progress`; the other close may still place its exit order, so read the orders and positions first. A close that already finished does not stop a second one: a position whose exit order is still open (sent outside the market hours) is still open, and closing it again sends another exit order. With `preview_close` it finds the position a close would act on and sends nothing; a dry run needs no key and, as it reads the broker, counts against the broker read rate limit. The symbol is written in any form a signal ticker takes (`BTCUSD`, `BTC-USD` and `BTC%2FUSD` are the same crypto pair); a path that is no symbol is a 422 `invalid_symbol`. Send `asset_class` when the symbol alone is ambiguous (ES is a stock and a futures root): the position is then read in that class only.  Needs, by what the call acts on, one of: `write:trading:paper`; `write:trading:live`.
+        Closes the open position of the account in one symbol by sending the exit order to the broker, and answers with the position and the order as the `result`. An exit order the broker accepted is always a 200, never an error. The exit order is not read back, so its `status` is `submitted` and its fills are empty until you read the order: do not close again. It needs the write scope of the side the account trades in (`write:trading:paper` or `write:trading:live`). The Idempotency-Key is optional: send one when you may retry. **It is never retried.** When it fails after the request started, the key stays used, and the same key is then refused with 409: read the orders and positions first, and only if the position is still open send it again with a new key. A refusal before anything was sent (an account, mode or position that is not there, a broker that could not be read) and a close the broker refused for certain (`position_close_failed` without `outcome_unknown`) free the key. A broker such as Alpaca holds the shares for the open take profit and stop loss and refuses the close: cancel those orders, wait until the trading stream says they are canceled, then close. A close of a position that another request is closing at the same moment (with another key or none) sends nothing and answers 409 `position_close_in_progress`; the other close may still place its exit order, so read the orders and positions first. A close that already finished does not stop a second one: a position whose exit order is still open (sent outside the market hours) is still open, and closing it again sends another exit order. With `preview_close` it finds the position a close would act on and sends nothing; a dry run needs no key and, as it reads the broker, counts against the broker read rate limit. The symbol is written in any form a signal ticker takes (`BTCUSD`, `BTC-USD` and `BTC%2FUSD` are the same crypto pair); a path that is no symbol is a 422 `invalid_symbol`. Send `asset_class` when the symbol alone is ambiguous (ES is a stock and a futures root): the position is then read in that class only.  Needs, by what the call acts on, one of: `write:trading:paper`; `write:trading:live`.
 
         Args:
             account_id: The id of the connection account.
@@ -2899,7 +3394,7 @@ class Positions:
 
         Nothing is changed: this answers what close would do.
 
-        Closes the open position of the account in one symbol by sending the exit order to the broker, and answers with the position and the order as the `result`. An exit order the broker accepted is always a 200, never an error. The exit order is not read back, so its `status` is `submitted` and its fills are empty until you read the order: do not close again. It needs the write scope of the side the account trades in (`write:trading:paper` or `write:trading:live`). The Idempotency-Key is optional: send one when you may retry. **It is never retried.** Whatever the failure was after the request started, the key stays used, and the same key is then refused with 409: read the orders and positions first, and only if the position is still open send it again with a new key. A refusal before anything was sent (an account, mode or position that is not there, a broker that could not be read) says so and still keeps the key. A close of a position that another request is closing at the same moment (with another key or none) sends nothing and answers 409 `position_close_in_progress`; the other close may still place its exit order, so read the orders and positions first. A close that already finished does not stop a second one: a position whose exit order is still open (sent outside the market hours) is still open, and closing it again sends another exit order. With `preview_close` it finds the position a close would act on and sends nothing; a dry run needs no key and, as it reads the broker, counts against the broker read rate limit. The symbol is written in any form a signal ticker takes (`BTCUSD`, `BTC-USD` and `BTC%2FUSD` are the same crypto pair); a path that is no symbol is a 422 `invalid_symbol`. Send `asset_class` when the symbol alone is ambiguous (ES is a stock and a futures root): the position is then read in that class only.  Needs, by what the call acts on, one of: `write:trading:paper`; `write:trading:live`.
+        Closes the open position of the account in one symbol by sending the exit order to the broker, and answers with the position and the order as the `result`. An exit order the broker accepted is always a 200, never an error. The exit order is not read back, so its `status` is `submitted` and its fills are empty until you read the order: do not close again. It needs the write scope of the side the account trades in (`write:trading:paper` or `write:trading:live`). The Idempotency-Key is optional: send one when you may retry. **It is never retried.** When it fails after the request started, the key stays used, and the same key is then refused with 409: read the orders and positions first, and only if the position is still open send it again with a new key. A refusal before anything was sent (an account, mode or position that is not there, a broker that could not be read) and a close the broker refused for certain (`position_close_failed` without `outcome_unknown`) free the key. A broker such as Alpaca holds the shares for the open take profit and stop loss and refuses the close: cancel those orders, wait until the trading stream says they are canceled, then close. A close of a position that another request is closing at the same moment (with another key or none) sends nothing and answers 409 `position_close_in_progress`; the other close may still place its exit order, so read the orders and positions first. A close that already finished does not stop a second one: a position whose exit order is still open (sent outside the market hours) is still open, and closing it again sends another exit order. With `preview_close` it finds the position a close would act on and sends nothing; a dry run needs no key and, as it reads the broker, counts against the broker read rate limit. The symbol is written in any form a signal ticker takes (`BTCUSD`, `BTC-USD` and `BTC%2FUSD` are the same crypto pair); a path that is no symbol is a 422 `invalid_symbol`. Send `asset_class` when the symbol alone is ambiguous (ES is a stock and a futures root): the position is then read in that class only.  Needs, by what the call acts on, one of: `write:trading:paper`; `write:trading:live`.
 
         Args:
             account_id: The id of the connection account.
@@ -3039,7 +3534,7 @@ class AsyncPositions:
     async def close(self, account_id: Union[str, UUID], symbol: str, *, mode: Optional[TradingMode] = None, asset_class: Optional[AssetClass] = None, idempotency_key: Optional[str] = None, timeout: Optional[Timeout] = None, headers: Optional[Mapping[str, str]] = None, on_response: Optional[Callable[[ResponseInfo], Optional[Awaitable[None]]]] = None) -> PositionClose:
         """Close a position of a connection account
 
-        Closes the open position of the account in one symbol by sending the exit order to the broker, and answers with the position and the order as the `result`. An exit order the broker accepted is always a 200, never an error. The exit order is not read back, so its `status` is `submitted` and its fills are empty until you read the order: do not close again. It needs the write scope of the side the account trades in (`write:trading:paper` or `write:trading:live`). The Idempotency-Key is optional: send one when you may retry. **It is never retried.** Whatever the failure was after the request started, the key stays used, and the same key is then refused with 409: read the orders and positions first, and only if the position is still open send it again with a new key. A refusal before anything was sent (an account, mode or position that is not there, a broker that could not be read) says so and still keeps the key. A close of a position that another request is closing at the same moment (with another key or none) sends nothing and answers 409 `position_close_in_progress`; the other close may still place its exit order, so read the orders and positions first. A close that already finished does not stop a second one: a position whose exit order is still open (sent outside the market hours) is still open, and closing it again sends another exit order. With `preview_close` it finds the position a close would act on and sends nothing; a dry run needs no key and, as it reads the broker, counts against the broker read rate limit. The symbol is written in any form a signal ticker takes (`BTCUSD`, `BTC-USD` and `BTC%2FUSD` are the same crypto pair); a path that is no symbol is a 422 `invalid_symbol`. Send `asset_class` when the symbol alone is ambiguous (ES is a stock and a futures root): the position is then read in that class only.  Needs, by what the call acts on, one of: `write:trading:paper`; `write:trading:live`.
+        Closes the open position of the account in one symbol by sending the exit order to the broker, and answers with the position and the order as the `result`. An exit order the broker accepted is always a 200, never an error. The exit order is not read back, so its `status` is `submitted` and its fills are empty until you read the order: do not close again. It needs the write scope of the side the account trades in (`write:trading:paper` or `write:trading:live`). The Idempotency-Key is optional: send one when you may retry. **It is never retried.** When it fails after the request started, the key stays used, and the same key is then refused with 409: read the orders and positions first, and only if the position is still open send it again with a new key. A refusal before anything was sent (an account, mode or position that is not there, a broker that could not be read) and a close the broker refused for certain (`position_close_failed` without `outcome_unknown`) free the key. A broker such as Alpaca holds the shares for the open take profit and stop loss and refuses the close: cancel those orders, wait until the trading stream says they are canceled, then close. A close of a position that another request is closing at the same moment (with another key or none) sends nothing and answers 409 `position_close_in_progress`; the other close may still place its exit order, so read the orders and positions first. A close that already finished does not stop a second one: a position whose exit order is still open (sent outside the market hours) is still open, and closing it again sends another exit order. With `preview_close` it finds the position a close would act on and sends nothing; a dry run needs no key and, as it reads the broker, counts against the broker read rate limit. The symbol is written in any form a signal ticker takes (`BTCUSD`, `BTC-USD` and `BTC%2FUSD` are the same crypto pair); a path that is no symbol is a 422 `invalid_symbol`. Send `asset_class` when the symbol alone is ambiguous (ES is a stock and a futures root): the position is then read in that class only.  Needs, by what the call acts on, one of: `write:trading:paper`; `write:trading:live`.
 
         Args:
             account_id: The id of the connection account.
@@ -3058,7 +3553,7 @@ class AsyncPositions:
 
         Nothing is changed: this answers what close would do.
 
-        Closes the open position of the account in one symbol by sending the exit order to the broker, and answers with the position and the order as the `result`. An exit order the broker accepted is always a 200, never an error. The exit order is not read back, so its `status` is `submitted` and its fills are empty until you read the order: do not close again. It needs the write scope of the side the account trades in (`write:trading:paper` or `write:trading:live`). The Idempotency-Key is optional: send one when you may retry. **It is never retried.** Whatever the failure was after the request started, the key stays used, and the same key is then refused with 409: read the orders and positions first, and only if the position is still open send it again with a new key. A refusal before anything was sent (an account, mode or position that is not there, a broker that could not be read) says so and still keeps the key. A close of a position that another request is closing at the same moment (with another key or none) sends nothing and answers 409 `position_close_in_progress`; the other close may still place its exit order, so read the orders and positions first. A close that already finished does not stop a second one: a position whose exit order is still open (sent outside the market hours) is still open, and closing it again sends another exit order. With `preview_close` it finds the position a close would act on and sends nothing; a dry run needs no key and, as it reads the broker, counts against the broker read rate limit. The symbol is written in any form a signal ticker takes (`BTCUSD`, `BTC-USD` and `BTC%2FUSD` are the same crypto pair); a path that is no symbol is a 422 `invalid_symbol`. Send `asset_class` when the symbol alone is ambiguous (ES is a stock and a futures root): the position is then read in that class only.  Needs, by what the call acts on, one of: `write:trading:paper`; `write:trading:live`.
+        Closes the open position of the account in one symbol by sending the exit order to the broker, and answers with the position and the order as the `result`. An exit order the broker accepted is always a 200, never an error. The exit order is not read back, so its `status` is `submitted` and its fills are empty until you read the order: do not close again. It needs the write scope of the side the account trades in (`write:trading:paper` or `write:trading:live`). The Idempotency-Key is optional: send one when you may retry. **It is never retried.** When it fails after the request started, the key stays used, and the same key is then refused with 409: read the orders and positions first, and only if the position is still open send it again with a new key. A refusal before anything was sent (an account, mode or position that is not there, a broker that could not be read) and a close the broker refused for certain (`position_close_failed` without `outcome_unknown`) free the key. A broker such as Alpaca holds the shares for the open take profit and stop loss and refuses the close: cancel those orders, wait until the trading stream says they are canceled, then close. A close of a position that another request is closing at the same moment (with another key or none) sends nothing and answers 409 `position_close_in_progress`; the other close may still place its exit order, so read the orders and positions first. A close that already finished does not stop a second one: a position whose exit order is still open (sent outside the market hours) is still open, and closing it again sends another exit order. With `preview_close` it finds the position a close would act on and sends nothing; a dry run needs no key and, as it reads the broker, counts against the broker read rate limit. The symbol is written in any form a signal ticker takes (`BTCUSD`, `BTC-USD` and `BTC%2FUSD` are the same crypto pair); a path that is no symbol is a 422 `invalid_symbol`. Send `asset_class` when the symbol alone is ambiguous (ES is a stock and a futures root): the position is then read in that class only.  Needs, by what the call acts on, one of: `write:trading:paper`; `write:trading:live`.
 
         Args:
             account_id: The id of the connection account.
@@ -3502,6 +3997,198 @@ class AsyncSignals:
             on_response: Called with the status and headers (`ResponseInfo`) of the final answer, an error status included.
         """
         return await run(self._sync.preview_submit, body=body, timeout=timeout, headers=headers, on_response=on_response)
+
+
+class Stocks:
+    """The "Stocks" operations: `client.stocks`."""
+
+    def __init__(self, transport: Transport) -> None:
+        self._api = StocksApi(transport)
+
+    def __repr__(self) -> str:
+        return "<Stocks>"
+
+    def list_dividends(self, *, symbol: Optional[str] = None, start_date: Optional[str] = None, end_date: Optional[str] = None, limit: Optional[int] = None, cursor: Optional[str] = None, timeout: Optional[Timeout] = None, headers: Optional[Mapping[str, str]] = None, on_response: Optional[Callable[[ResponseInfo], None]] = None) -> StockDividendList:
+        """List stock dividends
+
+        Cash dividends of stocks and ETFs, newest first, with the announced ones. A dividend paid in shares is in `GET /v1/stocks/splits`. Narrow them with `symbol` and a range of ex-dividend dates (`start_date`, `end_date`, both included). Use them to mark a chart, or to adjust a price from before a dividend. A symbol that never paid one is an empty list, and a stock can have several on one day. The whole list is longer than its pages reach: to read the dividends of every stock, read one range of dates at a time. The list is updated once a day.  Needs the `read:trading` scope.
+
+        Args:
+            symbol: Only the dividends of this stock or ETF (`AAPL`, `BRK.B`). A symbol that never paid one, or is not a stock, has none. Left out, the dividends of every stock.
+            start_date: Only dividends with this `ex_dividend_date` or a later one, as YYYY-MM-DD.
+            end_date: Only dividends with this `ex_dividend_date` or an earlier one, as YYYY-MM-DD. Left out, the announced ones are in the list too.
+            limit: How many items one page holds.
+            cursor: The cursor a previous page returned as `next_cursor`.
+            timeout: Seconds this call may take, headers and body together (or a `(connect, read)` pair), instead of the client's. `None` keeps the client's.
+            headers: Extra request headers for this call only (a trace id, for example). `Authorization`, `Content-Type`, `Accept`, `User-Agent`, `Idempotency-Key` and `Host` cannot be replaced.
+            on_response: Called with the status and headers (`ResponseInfo`) of the final answer, an error status included.
+        """
+        with arguments(timeout=timeout, headers=headers, on_response=on_response):
+            return self._api.list_stock_dividends(symbol=symbol, start_date=start_date, end_date=end_date, limit=limit, cursor=cursor)
+
+    def list_dividends_all(self, *, symbol: Optional[str] = None, start_date: Optional[str] = None, end_date: Optional[str] = None, limit: Optional[int] = None, timeout: Optional[Timeout] = None, headers: Optional[Mapping[str, str]] = None, on_response: Optional[Callable[[ResponseInfo], None]] = None) -> Iterator[StockDividend]:
+        """List stock dividends, every page
+
+        Follows `next_cursor` until `has_more` is false, so the iteration yields every item.
+
+        Cash dividends of stocks and ETFs, newest first, with the announced ones. A dividend paid in shares is in `GET /v1/stocks/splits`. Narrow them with `symbol` and a range of ex-dividend dates (`start_date`, `end_date`, both included). Use them to mark a chart, or to adjust a price from before a dividend. A symbol that never paid one is an empty list, and a stock can have several on one day. The whole list is longer than its pages reach: to read the dividends of every stock, read one range of dates at a time. The list is updated once a day.  Needs the `read:trading` scope.
+
+        Args:
+            symbol: Only the dividends of this stock or ETF (`AAPL`, `BRK.B`). A symbol that never paid one, or is not a stock, has none. Left out, the dividends of every stock.
+            start_date: Only dividends with this `ex_dividend_date` or a later one, as YYYY-MM-DD.
+            end_date: Only dividends with this `ex_dividend_date` or an earlier one, as YYYY-MM-DD. Left out, the announced ones are in the list too.
+            limit: How many items one page holds.
+            timeout: Seconds this call may take, headers and body together (or a `(connect, read)` pair), instead of the client's. `None` keeps the client's.
+            headers: Extra request headers for this call only (a trace id, for example). `Authorization`, `Content-Type`, `Accept`, `User-Agent`, `Idempotency-Key` and `Host` cannot be replaced.
+            on_response: Called with the status and headers (`ResponseInfo`) of the final answer, an error status included.
+        """
+        cursor: Optional[str] = None
+        while True:
+            page = self.list_dividends(symbol=symbol, start_date=start_date, end_date=end_date, limit=limit, cursor=cursor, timeout=timeout, headers=headers, on_response=on_response)
+            yield from page.data
+            next_cursor = page.pagination.next_cursor
+            if not page.pagination.has_more or not next_cursor or next_cursor == cursor:
+                return
+            cursor = next_cursor
+
+    def list_splits(self, *, symbol: Optional[str] = None, start_date: Optional[str] = None, end_date: Optional[str] = None, limit: Optional[int] = None, cursor: Optional[str] = None, timeout: Optional[Timeout] = None, headers: Optional[Mapping[str, str]] = None, on_response: Optional[Callable[[ResponseInfo], None]] = None) -> StockSplitList:
+        """List stock splits
+
+        Stock splits, reverse splits and stock dividends, newest first, with the announced ones that have not taken effect yet. Narrow them with `symbol` and a range of execution dates (`start_date`, `end_date`, both included). Use them to mark a chart, or to adjust a price or a quantity from before a split. A symbol that never split is an empty list, and a stock has at most one row a day. On a few days a stock has two splits, and `split_from` and `split_to` are the ratio of only one of them: to adjust a quantity, divide it by `historical_adjustment_factor`, which covers both. The list is updated once a day.  Needs the `read:trading` scope.
+
+        Args:
+            symbol: Only the splits of this stock or ETF (`AAPL`, `BRK.B`). A symbol that never split, or is not a stock, has none. Left out, the splits of every stock.
+            start_date: Only splits with this `execution_date` or a later one, as YYYY-MM-DD.
+            end_date: Only splits with this `execution_date` or an earlier one, as YYYY-MM-DD. Left out, the announced ones are in the list too.
+            limit: How many items one page holds.
+            cursor: The cursor a previous page returned as `next_cursor`.
+            timeout: Seconds this call may take, headers and body together (or a `(connect, read)` pair), instead of the client's. `None` keeps the client's.
+            headers: Extra request headers for this call only (a trace id, for example). `Authorization`, `Content-Type`, `Accept`, `User-Agent`, `Idempotency-Key` and `Host` cannot be replaced.
+            on_response: Called with the status and headers (`ResponseInfo`) of the final answer, an error status included.
+        """
+        with arguments(timeout=timeout, headers=headers, on_response=on_response):
+            return self._api.list_stock_splits(symbol=symbol, start_date=start_date, end_date=end_date, limit=limit, cursor=cursor)
+
+    def list_splits_all(self, *, symbol: Optional[str] = None, start_date: Optional[str] = None, end_date: Optional[str] = None, limit: Optional[int] = None, timeout: Optional[Timeout] = None, headers: Optional[Mapping[str, str]] = None, on_response: Optional[Callable[[ResponseInfo], None]] = None) -> Iterator[StockSplit]:
+        """List stock splits, every page
+
+        Follows `next_cursor` until `has_more` is false, so the iteration yields every item.
+
+        Stock splits, reverse splits and stock dividends, newest first, with the announced ones that have not taken effect yet. Narrow them with `symbol` and a range of execution dates (`start_date`, `end_date`, both included). Use them to mark a chart, or to adjust a price or a quantity from before a split. A symbol that never split is an empty list, and a stock has at most one row a day. On a few days a stock has two splits, and `split_from` and `split_to` are the ratio of only one of them: to adjust a quantity, divide it by `historical_adjustment_factor`, which covers both. The list is updated once a day.  Needs the `read:trading` scope.
+
+        Args:
+            symbol: Only the splits of this stock or ETF (`AAPL`, `BRK.B`). A symbol that never split, or is not a stock, has none. Left out, the splits of every stock.
+            start_date: Only splits with this `execution_date` or a later one, as YYYY-MM-DD.
+            end_date: Only splits with this `execution_date` or an earlier one, as YYYY-MM-DD. Left out, the announced ones are in the list too.
+            limit: How many items one page holds.
+            timeout: Seconds this call may take, headers and body together (or a `(connect, read)` pair), instead of the client's. `None` keeps the client's.
+            headers: Extra request headers for this call only (a trace id, for example). `Authorization`, `Content-Type`, `Accept`, `User-Agent`, `Idempotency-Key` and `Host` cannot be replaced.
+            on_response: Called with the status and headers (`ResponseInfo`) of the final answer, an error status included.
+        """
+        cursor: Optional[str] = None
+        while True:
+            page = self.list_splits(symbol=symbol, start_date=start_date, end_date=end_date, limit=limit, cursor=cursor, timeout=timeout, headers=headers, on_response=on_response)
+            yield from page.data
+            next_cursor = page.pagination.next_cursor
+            if not page.pagination.has_more or not next_cursor or next_cursor == cursor:
+                return
+            cursor = next_cursor
+
+
+class AsyncStocks:
+    """The "Stocks" operations as coroutines, `client.stocks` of an `AsyncClient`. Each awaits its request on the event loop, so cancelling it aborts the request."""
+
+    def __init__(self, sync: Stocks) -> None:
+        self._sync = sync
+
+    def __repr__(self) -> str:
+        return "<AsyncStocks>"
+
+    async def list_dividends(self, *, symbol: Optional[str] = None, start_date: Optional[str] = None, end_date: Optional[str] = None, limit: Optional[int] = None, cursor: Optional[str] = None, timeout: Optional[Timeout] = None, headers: Optional[Mapping[str, str]] = None, on_response: Optional[Callable[[ResponseInfo], Optional[Awaitable[None]]]] = None) -> StockDividendList:
+        """List stock dividends
+
+        Cash dividends of stocks and ETFs, newest first, with the announced ones. A dividend paid in shares is in `GET /v1/stocks/splits`. Narrow them with `symbol` and a range of ex-dividend dates (`start_date`, `end_date`, both included). Use them to mark a chart, or to adjust a price from before a dividend. A symbol that never paid one is an empty list, and a stock can have several on one day. The whole list is longer than its pages reach: to read the dividends of every stock, read one range of dates at a time. The list is updated once a day.  Needs the `read:trading` scope.
+
+        Args:
+            symbol: Only the dividends of this stock or ETF (`AAPL`, `BRK.B`). A symbol that never paid one, or is not a stock, has none. Left out, the dividends of every stock.
+            start_date: Only dividends with this `ex_dividend_date` or a later one, as YYYY-MM-DD.
+            end_date: Only dividends with this `ex_dividend_date` or an earlier one, as YYYY-MM-DD. Left out, the announced ones are in the list too.
+            limit: How many items one page holds.
+            cursor: The cursor a previous page returned as `next_cursor`.
+            timeout: Seconds this call may take, headers and body together (or a `(connect, read)` pair), instead of the client's. `None` keeps the client's.
+            headers: Extra request headers for this call only (a trace id, for example). `Authorization`, `Content-Type`, `Accept`, `User-Agent`, `Idempotency-Key` and `Host` cannot be replaced.
+            on_response: Called with the status and headers (`ResponseInfo`) of the final answer, an error status included.
+        """
+        return await run(self._sync.list_dividends, symbol=symbol, start_date=start_date, end_date=end_date, limit=limit, cursor=cursor, timeout=timeout, headers=headers, on_response=on_response)
+
+    async def list_dividends_all(self, *, symbol: Optional[str] = None, start_date: Optional[str] = None, end_date: Optional[str] = None, limit: Optional[int] = None, timeout: Optional[Timeout] = None, headers: Optional[Mapping[str, str]] = None, on_response: Optional[Callable[[ResponseInfo], Optional[Awaitable[None]]]] = None) -> AsyncIterator[StockDividend]:
+        """List stock dividends, every page
+
+        Follows `next_cursor` until `has_more` is false, so the iteration yields every item.
+
+        Cash dividends of stocks and ETFs, newest first, with the announced ones. A dividend paid in shares is in `GET /v1/stocks/splits`. Narrow them with `symbol` and a range of ex-dividend dates (`start_date`, `end_date`, both included). Use them to mark a chart, or to adjust a price from before a dividend. A symbol that never paid one is an empty list, and a stock can have several on one day. The whole list is longer than its pages reach: to read the dividends of every stock, read one range of dates at a time. The list is updated once a day.  Needs the `read:trading` scope.
+
+        Args:
+            symbol: Only the dividends of this stock or ETF (`AAPL`, `BRK.B`). A symbol that never paid one, or is not a stock, has none. Left out, the dividends of every stock.
+            start_date: Only dividends with this `ex_dividend_date` or a later one, as YYYY-MM-DD.
+            end_date: Only dividends with this `ex_dividend_date` or an earlier one, as YYYY-MM-DD. Left out, the announced ones are in the list too.
+            limit: How many items one page holds.
+            timeout: Seconds this call may take, headers and body together (or a `(connect, read)` pair), instead of the client's. `None` keeps the client's.
+            headers: Extra request headers for this call only (a trace id, for example). `Authorization`, `Content-Type`, `Accept`, `User-Agent`, `Idempotency-Key` and `Host` cannot be replaced.
+            on_response: Called with the status and headers (`ResponseInfo`) of the final answer, an error status included.
+        """
+        cursor: Optional[str] = None
+        while True:
+            page = await self.list_dividends(symbol=symbol, start_date=start_date, end_date=end_date, limit=limit, cursor=cursor, timeout=timeout, headers=headers, on_response=on_response)
+            for item in page.data:
+                yield item
+            next_cursor = page.pagination.next_cursor
+            if not page.pagination.has_more or not next_cursor or next_cursor == cursor:
+                return
+            cursor = next_cursor
+
+    async def list_splits(self, *, symbol: Optional[str] = None, start_date: Optional[str] = None, end_date: Optional[str] = None, limit: Optional[int] = None, cursor: Optional[str] = None, timeout: Optional[Timeout] = None, headers: Optional[Mapping[str, str]] = None, on_response: Optional[Callable[[ResponseInfo], Optional[Awaitable[None]]]] = None) -> StockSplitList:
+        """List stock splits
+
+        Stock splits, reverse splits and stock dividends, newest first, with the announced ones that have not taken effect yet. Narrow them with `symbol` and a range of execution dates (`start_date`, `end_date`, both included). Use them to mark a chart, or to adjust a price or a quantity from before a split. A symbol that never split is an empty list, and a stock has at most one row a day. On a few days a stock has two splits, and `split_from` and `split_to` are the ratio of only one of them: to adjust a quantity, divide it by `historical_adjustment_factor`, which covers both. The list is updated once a day.  Needs the `read:trading` scope.
+
+        Args:
+            symbol: Only the splits of this stock or ETF (`AAPL`, `BRK.B`). A symbol that never split, or is not a stock, has none. Left out, the splits of every stock.
+            start_date: Only splits with this `execution_date` or a later one, as YYYY-MM-DD.
+            end_date: Only splits with this `execution_date` or an earlier one, as YYYY-MM-DD. Left out, the announced ones are in the list too.
+            limit: How many items one page holds.
+            cursor: The cursor a previous page returned as `next_cursor`.
+            timeout: Seconds this call may take, headers and body together (or a `(connect, read)` pair), instead of the client's. `None` keeps the client's.
+            headers: Extra request headers for this call only (a trace id, for example). `Authorization`, `Content-Type`, `Accept`, `User-Agent`, `Idempotency-Key` and `Host` cannot be replaced.
+            on_response: Called with the status and headers (`ResponseInfo`) of the final answer, an error status included.
+        """
+        return await run(self._sync.list_splits, symbol=symbol, start_date=start_date, end_date=end_date, limit=limit, cursor=cursor, timeout=timeout, headers=headers, on_response=on_response)
+
+    async def list_splits_all(self, *, symbol: Optional[str] = None, start_date: Optional[str] = None, end_date: Optional[str] = None, limit: Optional[int] = None, timeout: Optional[Timeout] = None, headers: Optional[Mapping[str, str]] = None, on_response: Optional[Callable[[ResponseInfo], Optional[Awaitable[None]]]] = None) -> AsyncIterator[StockSplit]:
+        """List stock splits, every page
+
+        Follows `next_cursor` until `has_more` is false, so the iteration yields every item.
+
+        Stock splits, reverse splits and stock dividends, newest first, with the announced ones that have not taken effect yet. Narrow them with `symbol` and a range of execution dates (`start_date`, `end_date`, both included). Use them to mark a chart, or to adjust a price or a quantity from before a split. A symbol that never split is an empty list, and a stock has at most one row a day. On a few days a stock has two splits, and `split_from` and `split_to` are the ratio of only one of them: to adjust a quantity, divide it by `historical_adjustment_factor`, which covers both. The list is updated once a day.  Needs the `read:trading` scope.
+
+        Args:
+            symbol: Only the splits of this stock or ETF (`AAPL`, `BRK.B`). A symbol that never split, or is not a stock, has none. Left out, the splits of every stock.
+            start_date: Only splits with this `execution_date` or a later one, as YYYY-MM-DD.
+            end_date: Only splits with this `execution_date` or an earlier one, as YYYY-MM-DD. Left out, the announced ones are in the list too.
+            limit: How many items one page holds.
+            timeout: Seconds this call may take, headers and body together (or a `(connect, read)` pair), instead of the client's. `None` keeps the client's.
+            headers: Extra request headers for this call only (a trace id, for example). `Authorization`, `Content-Type`, `Accept`, `User-Agent`, `Idempotency-Key` and `Host` cannot be replaced.
+            on_response: Called with the status and headers (`ResponseInfo`) of the final answer, an error status included.
+        """
+        cursor: Optional[str] = None
+        while True:
+            page = await self.list_splits(symbol=symbol, start_date=start_date, end_date=end_date, limit=limit, cursor=cursor, timeout=timeout, headers=headers, on_response=on_response)
+            for item in page.data:
+                yield item
+            next_cursor = page.pagination.next_cursor
+            if not page.pagination.has_more or not next_cursor or next_cursor == cursor:
+                return
+            cursor = next_cursor
 
 
 class Strategies:
@@ -6081,15 +6768,18 @@ class Operations:
 
     def __init__(self, transport: Transport) -> None:
         self._account = Account(transport)
+        self._analytics = Analytics(transport)
         self._bars = Bars(transport)
         self._brokers = Brokers(transport)
         self._connection_accounts = ConnectionAccounts(transport)
         self._connections = Connections(transport)
+        self._market = Market(transport)
         self._options = Options(transport)
         self._orders = Orders(transport)
         self._positions = Positions(transport)
         self._quotes = Quotes(transport)
         self._signals = Signals(transport)
+        self._stocks = Stocks(transport)
         self._strategies = Strategies(transport)
         self._streaming = Streaming(transport)
         self._subscriptions = Subscriptions(transport)
@@ -6100,6 +6790,11 @@ class Operations:
     def account(self) -> Account:
         """The "Account" operations."""
         return self._account
+
+    @property
+    def analytics(self) -> Analytics:
+        """The "Analytics" operations."""
+        return self._analytics
 
     @property
     def bars(self) -> Bars:
@@ -6120,6 +6815,11 @@ class Operations:
     def connections(self) -> Connections:
         """The "Connections" operations."""
         return self._connections
+
+    @property
+    def market(self) -> Market:
+        """The "Market" operations."""
+        return self._market
 
     @property
     def options(self) -> Options:
@@ -6145,6 +6845,11 @@ class Operations:
     def signals(self) -> Signals:
         """The "Signals" operations."""
         return self._signals
+
+    @property
+    def stocks(self) -> Stocks:
+        """The "Stocks" operations."""
+        return self._stocks
 
     @property
     def strategies(self) -> Strategies:
@@ -6177,15 +6882,18 @@ class AsyncOperations:
 
     def __init__(self, client: Operations) -> None:
         self._account = AsyncAccount(client.account)
+        self._analytics = AsyncAnalytics(client.analytics)
         self._bars = AsyncBars(client.bars)
         self._brokers = AsyncBrokers(client.brokers)
         self._connection_accounts = AsyncConnectionAccounts(client.connection_accounts)
         self._connections = AsyncConnections(client.connections)
+        self._market = AsyncMarket(client.market)
         self._options = AsyncOptions(client.options)
         self._orders = AsyncOrders(client.orders)
         self._positions = AsyncPositions(client.positions)
         self._quotes = AsyncQuotes(client.quotes)
         self._signals = AsyncSignals(client.signals)
+        self._stocks = AsyncStocks(client.stocks)
         self._strategies = AsyncStrategies(client.strategies)
         self._streaming = AsyncStreaming(client.streaming)
         self._subscriptions = AsyncSubscriptions(client.subscriptions)
@@ -6196,6 +6904,11 @@ class AsyncOperations:
     def account(self) -> AsyncAccount:
         """The "Account" operations."""
         return self._account
+
+    @property
+    def analytics(self) -> AsyncAnalytics:
+        """The "Analytics" operations."""
+        return self._analytics
 
     @property
     def bars(self) -> AsyncBars:
@@ -6216,6 +6929,11 @@ class AsyncOperations:
     def connections(self) -> AsyncConnections:
         """The "Connections" operations."""
         return self._connections
+
+    @property
+    def market(self) -> AsyncMarket:
+        """The "Market" operations."""
+        return self._market
 
     @property
     def options(self) -> AsyncOptions:
@@ -6241,6 +6959,11 @@ class AsyncOperations:
     def signals(self) -> AsyncSignals:
         """The "Signals" operations."""
         return self._signals
+
+    @property
+    def stocks(self) -> AsyncStocks:
+        """The "Stocks" operations."""
+        return self._stocks
 
     @property
     def strategies(self) -> AsyncStrategies:

@@ -19,7 +19,7 @@ import re  # noqa: F401
 import json
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr
-from typing import Any, ClassVar, Dict, List
+from typing import Any, ClassVar, Dict, List, Optional
 from traderspost._generated.models.asset_class import AssetClass
 from traderspost._generated.models.trading_mode import TradingMode
 from typing import Optional, Set
@@ -39,7 +39,8 @@ class Broker(Model):
     modes: List[TradingMode] = Field(description="The modes a connection can have: paper, live or both.")
     powered_by: List[StrictStr] = Field(description="The slugs of the brokers or platforms the firm runs on, for a prop firm. Empty otherwise. The set grows with the brokers TradersPost supports, so it is text and not a closed list.")
     asset_classes: List[AssetClass] = Field(description="The asset classes the broker can trade.")
-    __properties: ClassVar[List[str]] = ["id", "slug", "name", "is_prop_firm", "supports_oauth", "modes", "powered_by", "asset_classes"]
+    logo_url: Optional[StrictStr] = Field(description="The address of the broker's logo, an SVG image. Null when TradersPost has none. The logo is a trademark of the broker: use it only to show which broker is meant.")
+    __properties: ClassVar[List[str]] = ["id", "slug", "name", "is_prop_firm", "supports_oauth", "modes", "powered_by", "asset_classes", "logo_url"]
 
     model_config = ConfigDict(
         validate_by_name=True,
@@ -81,6 +82,11 @@ class Broker(Model):
             exclude=excluded_fields,
             exclude_none=True,
         )
+        # set to None if logo_url (nullable) is None
+        # and model_fields_set contains the field
+        if self.logo_url is None and "logo_url" in self.model_fields_set:
+            _dict['logo_url'] = None
+
         return _dict
 
     @classmethod
@@ -100,7 +106,8 @@ class Broker(Model):
             "supports_oauth": obj.get("supports_oauth"),
             "modes": obj.get("modes"),
             "powered_by": obj.get("powered_by"),
-            "asset_classes": obj.get("asset_classes")
+            "asset_classes": obj.get("asset_classes"),
+            "logo_url": obj.get("logo_url")
         })
         # a member the data does not hold is not set: an input read from JSON sends only what the JSON held
         for _name, _field in cls.model_fields.items():

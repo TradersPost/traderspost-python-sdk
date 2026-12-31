@@ -8,10 +8,13 @@ try:
     with client.stream("trading", Subscription.trading()) as stream:
         for message in stream:
             if isinstance(message, Snapshot):
-                print("snapshot of", message.stream, "with", len(message.data), "items")
+                items = message.data.orders or message.data.positions or []
+                print("snapshot of", message.channel, "with", len(items), "items")
             elif isinstance(message, OrderUpdate):
-                print(message.event, message.data.symbol, message.data.status, message.data.filled_quantity)
+                order, fill = message.data.order, message.data.fill
+                print(message.event, order.symbol, order.status, "filled at " + fill.price if fill else "")
             elif isinstance(message, PositionUpdate):
-                print("position", message.data.symbol, message.data.quantity)
+                position = message.data.position
+                print("position", position.symbol, position.quantity)
 except StreamFatalError as error:
     print("the stream was refused:", error.close_code)
