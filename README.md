@@ -8,7 +8,7 @@ read and change your account, strategies, subscriptions, orders and positions fr
 | Package | `traderspost` (PyPI) |
 | Requires | Python 3.10 or newer |
 | API | `https://api.traderspost.io`, version 1 (`/v1`) |
-| Status | **Preview.** Version 0.6.0 is published to PyPI. |
+| Status | **Preview.** Version 0.7.0 is published to PyPI. |
 
 ## Install
 
@@ -756,6 +756,16 @@ connects each socket with its ticket, subscribes, and opens only the sockets you
 orders and positions the trading endpoint, app events the events endpoint. A plan allows a few connections for each endpoint (the `limits` of the session say how many), and
 a newer connection beyond that closes the oldest with `4409`.
 
+### Events
+
+Whatever the server tells you about something is an **event**, and every event has the same fields: `type`, `ts`, `subscriptions` (which of
+yours it is for), `context` (whose it is: a connection account, a market data `source` or your TradersPost `account_id`), `channel`, `event`
+(what happened), `occurred_at` (when, as its source says) and `data`. A field that does not apply is null. `data` holds named objects:
+an order event has `order` and `fill`, a position event `position`, and so on.
+
+The server may add new types of event, new values and new fields at any time. The SDK hands you an event of a type it does not know with all of
+these fields readable, and never fails on a value or a field it does not know: ignore what you have no use for.
+
 Install the extra, which adds the WebSocket library (`websockets`):
 
 ```sh
@@ -763,7 +773,7 @@ pip install "traderspost[streaming]"
 ```
 
 `client.stream("market", ...)` follows quotes and bars, `client.stream("trading", ...)` orders and positions and `client.stream("events", ...)` app events, one stream for each endpoint. A stream
-is an async iterator of typed messages (`QuoteUpdate`, `BarUpdate`, `OrderUpdate`, `PositionUpdate`, `Snapshot`, `AppEvent`, `AccountStatus`...) with the session,
+is an async iterator of typed messages (`QuoteUpdate`, `BarUpdate`, `OrderUpdate`, `PositionUpdate`, `Snapshot`, `AppEvent`, `StatusUpdate`...) with the session,
 the subscriptions, the pings and the reconnects taken care of, so the loop just reads:
 
 ```python
@@ -779,7 +789,8 @@ async def main() -> None:
         async with client.stream("market", Subscription.quotes(["AAPL", "BTC-USD"])) as stream:
             async for message in stream:
                 if isinstance(message, QuoteUpdate):
-                    print(message.data.symbol, message.data.bid, message.data.ask)
+                    quote = message.data.quote
+                    print(quote.symbol, quote.bid, quote.ask)
                 elif isinstance(message, Reconnecting):
                     print("reconnecting in", round(message.delay, 1), "seconds")
 
@@ -800,16 +811,19 @@ try:
     with client.stream("trading", Subscription.trading()) as stream:
         for message in stream:
             if isinstance(message, Snapshot):
-                print("snapshot of", message.stream, "with", len(message.data), "items")
+                items = message.data.orders or message.data.positions or []
+                print("snapshot of", message.channel, "with", len(items), "items")
             elif isinstance(message, OrderUpdate):
-                print(message.event, message.data.symbol, message.data.status, message.data.filled_quantity)
+                order, fill = message.data.order, message.data.fill
+                print(message.event, order.symbol, order.status, "filled at " + fill.price if fill else "")
             elif isinstance(message, PositionUpdate):
-                print("position", message.data.symbol, message.data.quantity)
+                position = message.data.position
+                print("position", position.symbol, position.quantity)
 except StreamFatalError as error:
     print("the stream was refused:", error.close_code)
 ```
 
-- A message type or field this version does not know never breaks the stream: it arrives as `Unknown` (with the raw JSON), and an enum value it does not know is kept as the raw string.
+- A message type or field this version does not know never breaks the stream: a type arrives as `Unknown` (with the fields every event has and the raw JSON), a field is in `model_extra`, and an enum value it does not know is kept as the raw string.
 - `gateway_url=` on the client connects to another gateway than the one a session names. `connect=` replaces the WebSocket library: an `async def connect(url, subprotocol, ticket)` that returns a `Socket` whose `recv` and `send` raise `SocketClosed(code)` when the connection ends, and that raises `HandshakeError(status)` when the upgrade is refused (see `help(traderspost.streaming)`).
 - The stream never uses the reconnect of the `websockets` library: a ticket works once, so every connection needs a new session.
 
@@ -840,8 +854,7 @@ The keywords of `subscribe` are `channel` (one) or `channels` (several) of `"quo
 
 The events endpoint tells you what happens on your account: `signals` as they are received and `trades` as they are done.
 Name the `analytics` channel to hear when your saved Analytics results change. The token needs `stream:events`, which is not among the scopes an OAuth sign-in asks for by default: ask for it. An event names what happened (`type`,
-`event`) and carries the ids to read it with in `data`. New kinds of event and new `event` values are added over time, so pass through or
-ignore what you do not know.
+`event`), and `data` carries the ids to read it with, under the event's `type` (`data.trade`).
 
 There is no `seq`, snapshot or replay. An event that happens while you are not connected is not sent later: after every connect and
 reconnect, read what you need from the REST API. Now and then an event arrives twice: drop a repeat by its `event_id`.
@@ -860,10 +873,16 @@ carries orders and positions) is never retried: the stream ends at once, without
 trading endpoint. A token with only `stream:trading` and no account that streams orders or positions has no session at all: the API
 answers `422` `no_streamable_accounts`.
 
+### Accounts whose broker streams no quotes
+
+An account whose broker streams no quotes (Tradovate, for example) has the channels `quotes` and `bars` too. They carry TradersPost's own
+market data, tagged with the account's id, and the `source` inside each quote is `traderspost`. There are no bars of futures
+yet. Read the history of its bars from the market data source `traderspost`, not from the account.
+
 ### Live bars
 
 A chart needs the bars there are and the ones that come. Read the first with a `list` of the bars resource, stream the second, and take both
-from the same account or source: the bars of two sources differ.
+from the same account or source: the bars of two sources differ. An account whose broker streams no quotes is the exception above.
 
 ```python
 chart = {}
@@ -875,10 +894,10 @@ async with client.stream("market", Subscription.bars("BTC-USD", "5m", accounts=[
             history = await client.bars.list(account_id, "BTC-USD", BarTimeframe.ENUM_5M)
             chart.update({bar.time: bar for bar in history.data})
         elif isinstance(message, BarUpdate):
-            chart[message.data.time] = message.data  # forming, then `closed` is True
+            chart[message.data.bar.time] = message.data.bar  # forming, then `closed` is True
 ```
 
-`data` of a `BarUpdate` is a `StreamBar`: the `Bar` of `client.bars.list()` with `symbol`, `timeframe`, `session` and `closed`. `BarUpdate` and `Subscribed` are in `traderspost.stream_messages`, `BarTimeframe` in `traderspost.models`.
+`data.bar` of a `BarUpdate` is a `StreamBar`: the `Bar` of `client.bars.list()` with `symbol`, `timeframe`, `session` and `closed`. `BarUpdate` and `Subscribed` are in `traderspost.stream_messages`, `BarTimeframe` in `traderspost.models`.
 
 - Each message carries the whole bar. Replace the one you hold with the same `time`. `closed` is false while the bar is forming.
 - A closed bar can be sent again when the broker corrects it, and a bar of a quiet minute can arrive closed after the next one began. So
@@ -886,8 +905,8 @@ async with client.stream("market", Subscription.bars("BTC-USD", "5m", accounts=[
 - `volume` is null where the source counts none (forex), and can be while a bar is forming.
 - To leave no hole, subscribe first and hold what arrives, then read the history, then merge by `time` and let the live bar win. Do the same
   after a reconnect, from your last closed bar: missed bars are not sent again.
-- The connection to the broker or the feed can drop while yours stays up. Then no reconnect tells you: an `account.status` (or
-  `source.status`) for the channel `bars` says `reconnecting`, and later `open`. Read the history again when it is `open` again.
+- The connection to the broker or the feed can drop while yours stays up. Then no reconnect tells you: a `status`
+  event for the channel `bars` says `reconnecting`, and later `open`. Read the history again when it is `open` again.
 
 `Subscription.quotes(["AAPL"])` (accounts `"all"`) or `Subscription.quotes(["AAPL"], accounts=[paper_account_id])` delivers the Paper account's quotes, tagged with its id. TradersPost's own feeds are named with `sources`, and need no account:
 
@@ -973,18 +992,21 @@ is safe. The SDK never writes a ticket or a token to an error message, a message
 | Message | Meaning |
 |---|---|
 | `Hello`, `Subscribed`, `Reauthorized`, `Pong`, `Goodbye`, `ErrorMessage` | The protocol's own messages |
-| `QuoteUpdate` | A quote (`data.bid`, `data.ask`... are decimal strings) |
-| `BarUpdate` | A candlestick bar, forming or closed (`data` is a `StreamBar`) |
-| `OrderUpdate`, `PositionUpdate` | A change on the trading endpoint, with a `seq` that rises by one: a gap means you missed something |
-| `Snapshot` | The full state of `orders` or `positions`; replace what you hold |
-| `AppEvent` | An app event on the events endpoint: `type`, `event`, `event_id`, `account_id` and the ids in `data` |
-| `AccountStatus`, `SourceStatus`, `AccessChanged` | State of an upstream connection, and the accounts you may stream |
+| `QuoteUpdate` | A quote in `data.quote` (`bid`, `ask`... are decimal strings) |
+| `BarUpdate` | A candlestick bar, forming or closed (`data.bar` is a `StreamBar`) |
+| `OrderUpdate`, `PositionUpdate` | A change on the trading endpoint (an order in `data.order`, with what filled in `data.fill`, `None` when nothing did; a position in `data.position`), with a `seq` that rises by one: a gap means you missed something |
+| `Snapshot` | The full state in `data.orders` or `data.positions`, by its `channel` (the other is `None`); replace what you hold |
+| `AppEvent` | An app event on the events endpoint: `type`, `event`, `event_id`, `context.account_id` and the ids in `data.signal`, `data.trade` or `data.analytics` (the object of a type added later is in `data.model_extra`) |
+| `StatusUpdate` | How the upstream of a channel stands, in `data.status`: `state`, `reason` (`None` while it is `open` and when none is known) and `since`. `context` says whose it is |
+| `AccessChanged` | The accounts you may stream changed: `data.access` has `added`, `removed` and `grant_version`. It is about the whole connection, so `subscriptions` is empty and `context` is `None` |
 | `Reconnecting` | Made by the stream: the socket ended and a new connection follows after `delay` seconds |
-| `Unknown` | A type this version does not know, or one that does not read as its type: `raw` is the JSON |
+| `Unknown` | A type this version does not know, or one that does not read as its type: the fields every event has (`None` when it has none that can be read), `data` as JSON, and `raw`, the whole JSON |
+
+Every event has `type`, `ts`, `subscriptions`, `context`, `channel`, `event`, `occurred_at` and `data`. Its `context` (a `StreamContext`) says whose it is: a broker account (`context.connection_account_id`, `context.mode`, `context.broker_slug`, `context.platform_broker_slug`), a market data source (`context.source`) or your TradersPost account (`context.account_id`). The other fields are `None`. Its `channel` is the channel it came on, and `occurred_at` is when the source says it happened; `event` and `occurred_at` are `None` when the source does not say.
 
 ### Reading app events
 
-The token needs the `stream:events` scope (`Scope.STREAM_EVENTS`, not one of `Scope.defaults()`), and the endpoint is `events`. Missed events are not replayed, so read from the REST API after connecting, and drop a repeat by its `event_id`.
+The token needs the `stream:events` scope (`Scope.STREAM_EVENTS`, not one of `Scope.defaults()`), and the endpoint is `events`. Missed events are not replayed, so read from the REST API after connecting, and drop a repeat by its `event_id`. A `StatusUpdate` with a `context.account_id` says whether events are being received: while its `data.status.state` is not `open`, you miss them.
 
 ```python
 import asyncio
@@ -1005,7 +1027,7 @@ async def main() -> None:
                     print("subscribed: read what you may have missed from the REST API now")
                 elif isinstance(message, AppEvent) and message.event_id not in seen:
                     seen.add(message.event_id)
-                    print(message.type, message.event, message.data.get("id"))
+                    print(message.type, message.event, message.data.trade or message.data.signal)
 
 
 asyncio.run(main())

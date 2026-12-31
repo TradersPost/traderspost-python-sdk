@@ -106,6 +106,7 @@ class Scope(str, Enum):
 
     READ_ACCOUNT = "read:account"
     READ_TRADING = "read:trading"
+    READ_ANALYTICS = "read:analytics"
     WRITE_CONFIG = "write:config"
     WRITE_TRADING_PAPER = "write:trading:paper"
     WRITE_TRADING_LIVE = "write:trading:live"
@@ -119,7 +120,7 @@ class Scope(str, Enum):
     @classmethod
     def defaults(cls) -> List["Scope"]:
         """The scopes to ask for when the app has no reason to ask for more: everything except trading with real money, which an app asks for
-        on purpose with ``Scope.WRITE_TRADING_LIVE``, and the app events stream, asked for with ``Scope.STREAM_EVENTS``."""
+        on purpose with ``Scope.WRITE_TRADING_LIVE``, trading analytics (``Scope.READ_ANALYTICS``) and app events (``Scope.STREAM_EVENTS``)."""
         return [cls.READ_ACCOUNT, cls.READ_TRADING, cls.WRITE_CONFIG, cls.WRITE_TRADING_PAPER, cls.STREAM_MARKET, cls.STREAM_TRADING]
 
 
@@ -665,7 +666,7 @@ class _Core:
         """Builds the authorization request with S256 PKCE and a random ``state``. It sends nothing.
 
         The sign-in page is the production one unless the configuration names another (:meth:`OAuthConfig.with_metadata`). Without
-        ``scopes`` the ``scope`` is left out, and the server asks for the read scopes only (``read:account``, ``read:trading``).
+        ``scopes`` the ``scope`` is left out, and the server asks for the read scopes only (``read:account``, ``read:trading``, ``read:analytics``).
         ``resource`` (RFC 8707) is the API address: the server accepts it with or without the trailing slash, so leave it out unless asked.
         """
         if not self._config.client_id:

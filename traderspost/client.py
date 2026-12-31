@@ -53,7 +53,7 @@ _KEY_TEXT = re.compile(r"[\x20-\x7e]*")  # an idempotency key is a header value:
 # it, and with it the token.
 _UNSENDABLE = re.compile(r"[^\x20-\x7e]")
 T = TypeVar("T")
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 DEFAULT_BASE_URL = "https://api.traderspost.io"
 DEFAULT_TIMEOUT = 30.0
 _MAX_TIMEOUT = 1_000_000.0  # a longer wait overflows the socket's and poll()'s limits, which would fail or time out at once

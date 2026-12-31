@@ -16,7 +16,7 @@ async def main() -> None:
                     print("subscribed: read what you may have missed from the REST API now")
                 elif isinstance(message, AppEvent) and message.event_id not in seen:
                     seen.add(message.event_id)
-                    print(message.type, message.event, message.data.get("id"))
+                    print(message.type, message.event, message.data.trade or message.data.signal)
 
 
 asyncio.run(main())

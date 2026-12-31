@@ -29,6 +29,7 @@ class TokenScope(str, Enum):
     """
     READ_COLON_ACCOUNT = 'read:account'
     READ_COLON_TRADING = 'read:trading'
+    READ_COLON_ANALYTICS = 'read:analytics'
     WRITE_COLON_CONFIG = 'write:config'
     WRITE_COLON_TRADING_COLON_PAPER = 'write:trading:paper'
     WRITE_COLON_TRADING_COLON_LIVE = 'write:trading:live'

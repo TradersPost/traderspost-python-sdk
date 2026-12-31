@@ -25,7 +25,7 @@ from traderspost import APIConnectionError, ApiError, AsyncClient, Authenticatio
 from traderspost import StreamClosedError, StreamFatalError, StreamReplacedError, StreamSubscriptionRefusedError, ValidationFailedError
 from traderspost.models import Bar, BarTimeframe
 from traderspost.stream_messages import (
-    AccountStatus,
+    AccessChanged,
     AppEvent,
     BarUpdate,
     ErrorMessage,
@@ -41,6 +41,7 @@ from traderspost.stream_messages import (
     QuoteUpdate,
     Reconnecting,
     Snapshot,
+    StatusUpdate,
     Subscribed,
     Unknown,
     parse_message,
@@ -151,10 +152,12 @@ class StreamTest(unittest.IsolatedAsyncioTestCase):
 
     async def change(self, socket: FakeSocket, removed: Sequence[str] = (), added: Sequence[str] = ()) -> None:
         socket.push({
-            "type": "access.changed",
-            "removed": [_access(account, reason="revoked") for account in removed],
-            "added": [_access(account, broker_slug="paper", platform_broker_slug="paper", channels=["orders"]) for account in added],
-            "grant_version": 2,
+            "type": "access.changed", "ts": self.clock.iso(0), "subscriptions": [], "context": None, "channel": None, "event": None, "occurred_at": None,
+            "data": {"access": {
+                "removed": [_access(account, reason="revoked") for account in removed],
+                "added": [_access(account, broker_slug="paper", platform_broker_slug="paper", channels=["orders"]) for account in added],
+                "grant_version": 2,
+            }},
         })
         await self.clock.settle()
 
@@ -173,6 +176,7 @@ class StreamTest(unittest.IsolatedAsyncioTestCase):
         socket = await self.listed(0, "kept", "gone")
         await self.change(socket, removed=["gone"])
         await self.change(socket, added=["gone"])
+        self.assertEqual([([], None), ([], None)], [(change.subscriptions, change.context) for change in self.kinds(AccessChanged)])
 
         self.assertEqual(
             {"s1": {"accounts": ["kept"]}, "s2": {}, "s3": {"sources": ["massive"]}, "s5": {"accounts": ["kept"]}},
@@ -279,23 +283,25 @@ class StreamTest(unittest.IsolatedAsyncioTestCase):
         await self.clock.settle()
 
         update = self.kinds(QuoteUpdate)[0]
-        self.assertEqual("189.12", update.data.bid)
-        self.assertEqual("AAPL", update.data.symbol)
-        self.assertEqual("realtime", update.data.status)
-        self.assertEqual("massive", update.source.source)
+        self.assertEqual("189.12", update.data.quote.bid)
+        self.assertEqual("AAPL", update.data.quote.symbol)
+        self.assertEqual("realtime", update.data.quote.status)
+        self.assertEqual("massive", update.context.source)
+        self.assertIsNone(update.context.connection_account_id)
+        self.assertEqual(("quotes", ["sub_1"], None, None), (update.channel, update.subscriptions, update.event, update.occurred_at))
 
     async def test_a_quote_carries_its_instrument_values_and_account_conversion_or_none(self) -> None:
         await self.run_stream(self.stream())
         socket = await self.greet()
         full = quote("EUR/USD")
-        full["data"].update(point_value="21", min_move="0.00001", base_min_move="0.5", account_conversion={"position_value": "1.11", "gain": "2.22", "loss": "3.33"})
+        full["data"]["quote"].update(point_value="21", min_move="0.00001", base_min_move="0.5", account_conversion={"position_value": "1.11", "gain": "2.22", "loss": "3.33"})
         none = quote("EUR/USD")
-        none["data"].update(point_value=None, min_move=None, base_min_move=None, account_conversion=None)
+        none["data"]["quote"].update(point_value=None, min_move=None, base_min_move=None, account_conversion=None)
         socket.push(full)
         socket.push(none)
         await self.clock.settle()
 
-        first, second = (update.data for update in self.kinds(QuoteUpdate))
+        first, second = (update.data.quote for update in self.kinds(QuoteUpdate))
         self.assertEqual(("21", "0.00001", "0.5"), (first.point_value, first.min_move, first.base_min_move))
         self.assertEqual({"position_value": "1.11", "gain": "2.22", "loss": "3.33"}, first.account_conversion)
         self.assertEqual((None, None, None, None), (second.point_value, second.min_move, second.base_min_move, second.account_conversion))
@@ -310,13 +316,15 @@ class StreamTest(unittest.IsolatedAsyncioTestCase):
         null = {**full, **dict.fromkeys(new)}
         absent = {key: value for key, value in full.items() if key not in new}
         header = {
-            "type": "snapshot", "ts": "2027-01-01T00:00:00Z", "subscription_id": "sub_1", "connection_account_id": "acc", "mode": "paper", "broker_slug": "alpaca",
-            "platform_broker_slug": "alpaca", "stream": "positions", "seq": 9, "as_of": "2027-01-01T00:00:00Z", "reason": "subscribe", "part": 1, "parts": 1,
+            "type": "snapshot", "ts": "2027-01-01T00:00:00Z", "subscriptions": ["sub_1"], "channel": "positions", "seq": 9,
+            "context": {"connection_account_id": "acc", "mode": "paper", "broker_slug": "alpaca", "platform_broker_slug": "alpaca"},
+            "as_of": "2027-01-01T00:00:00Z", "reason": "subscribe", "part": 1, "parts": 1,
         }
-        snapshot = parse_message({**header, "data": [full, null, absent]})
+        snapshot = parse_message({**header, "event": None, "occurred_at": None, "data": {"positions": [full, null, absent]}})
 
         assert isinstance(snapshot, Snapshot)
-        first, second, third = snapshot.data
+        assert snapshot.data.positions is not None
+        first, second, third = snapshot.data.positions
         self.assertEqual(full, first.model_dump(mode="json"))
         for position in (second, third):
             self.assertEqual(dict.fromkeys(new), {key: getattr(position, key) for key in new})
@@ -1058,7 +1066,8 @@ class StreamTest(unittest.IsolatedAsyncioTestCase):
         socket.push({**quote(), "brand_new": "yes"})
         socket.push({"type": "quote", "data": "not an object"})
         socket.push_raw("not json")
-        socket.push({"type": "account.status", "connection_account_id": "a", "mode": "elsewhere", "broker_slug": "b", "platform_broker_slug": "b", "channel": "quotes", "state": "open"})
+        context = {"connection_account_id": "a", "mode": "elsewhere", "broker_slug": "b", "platform_broker_slug": "b", "brand_new": 1}
+        socket.push({"type": "status", "context": context, "channel": "quotes", "data": {"status": {"state": "open", "reason": None}}})
         await self.clock.settle()
 
         unknown = self.kinds(Unknown)
@@ -1066,20 +1075,25 @@ class StreamTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({"type": "future.thing", "x": 1}, unknown[0].raw)
         self.assertEqual("yes", self.kinds(QuoteUpdate)[0].model_extra["brand_new"])  # type: ignore[index]
         self.assertEqual(3, len(unknown))
-        self.assertEqual("elsewhere", self.kinds(AccountStatus)[0].mode)
+        self.assertEqual("elsewhere", self.kinds(StatusUpdate)[0].context.mode)
 
-    async def test_a_snapshot_reads_its_items_by_stream(self) -> None:
+    async def test_a_snapshot_reads_its_items_by_channel(self) -> None:
         snapshot = parse_message(
             {
-                "type": "snapshot", "subscription_id": "sub", "connection_account_id": "a", "mode": "live", "broker_slug": "b", "platform_broker_slug": "b",
-                "stream": "positions", "seq": 3, "as_of": "2027-01-01T00:00:00Z", "reason": "subscribe", "part": 1, "parts": 1,
-                "data": [{"symbol": "AAPL", "asset_class": "us_equity", "side": "long", "quantity": "2", "average_entry_price": "1", "unrealized_pl": "0", "market_value": "2"}],
+                "type": "snapshot", "subscriptions": ["sub_2"], "context": {"connection_account_id": "a", "mode": "live", "broker_slug": "b", "platform_broker_slug": "b"},
+                "channel": "positions", "seq": 3, "as_of": "2027-01-01T00:00:00Z", "reason": "subscribe", "part": 1, "parts": 1,
+                "event": None, "occurred_at": None,
+                "data": {"positions": [{"symbol": "AAPL", "asset_class": "us_equity", "side": "long", "quantity": "2", "average_entry_price": "1", "unrealized_pl": "0", "market_value": "2"}]},
             }
         )
 
         self.assertIsInstance(snapshot, Snapshot)
         assert isinstance(snapshot, Snapshot)
-        self.assertEqual("2", snapshot.data[0].quantity)
+        assert snapshot.data.positions is not None
+        self.assertEqual("2", snapshot.data.positions[0].quantity)
+        self.assertIsNone(snapshot.data.orders)
+        self.assertEqual((None, None), (snapshot.event, snapshot.occurred_at))
+        self.assertEqual((["sub_2"], "positions", "a"), (snapshot.subscriptions, snapshot.channel, snapshot.context.connection_account_id))
 
     async def test_a_slow_consumer_loses_old_quotes_never_orders(self) -> None:
         stream = self.stream(queue_size=3)
@@ -1286,14 +1300,14 @@ class StreamTest(unittest.IsolatedAsyncioTestCase):
         socket = await self.greet()
         socket.push({"type": "subscribed", "id": "s1", "subscription_id": "sub_1"})
         tagged = quote(bid="189.12")
-        tagged["source"] = {"connection_account_id": "ca_paper", "mode": "paper", "broker_slug": "traderspost", "platform_broker_slug": "traderspost"}
+        tagged["context"] = {"connection_account_id": "ca_paper", "mode": "paper", "broker_slug": "traderspost", "platform_broker_slug": "traderspost"}
         socket.push(tagged)
         await self.clock.settle()
 
         self.assertEqual({"op": "subscribe", "id": "s1", "channels": ["quotes"], "symbols": ["AAPL"]}, socket.sent[0])
         self.assertEqual(["ca_paper"], [account.connection_account_id for account in self.kinds(Hello)[0].accounts])
-        self.assertEqual("ca_paper", self.kinds(QuoteUpdate)[0].source.connection_account_id)
-        self.assertEqual("189.12", self.kinds(QuoteUpdate)[0].data.bid)
+        self.assertEqual("ca_paper", self.kinds(QuoteUpdate)[0].context.connection_account_id)
+        self.assertEqual("189.12", self.kinds(QuoteUpdate)[0].data.quote.bid)
         self.assertIsNone(self.error)
 
     async def test_a_subscription_can_name_the_paper_account_for_quotes(self) -> None:
@@ -1311,7 +1325,7 @@ class StreamTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual({"op": "subscribe", "id": "s1", "channels": ["quotes"], "symbols": ["AAPL"], "sources": ["massive"]}, socket.sent[0])
         self.assertNotIn("accounts", socket.sent[0])
-        self.assertEqual("189.12", self.kinds(QuoteUpdate)[0].data.bid)
+        self.assertEqual("189.12", self.kinds(QuoteUpdate)[0].data.quote.bid)
         self.assertIsNone(self.error)
 
     async def test_a_stream_can_subscribe_to_sources_while_it_runs(self) -> None:
@@ -2047,32 +2061,42 @@ class RealFramesTest(unittest.IsolatedAsyncioTestCase):
         assert isinstance(filled, OrderUpdate)
 
         self.assertEqual(OrderEvent.FILLED, filled.event)
-        self.assertEqual("BTC-USD", filled.data.symbol)
-        self.assertEqual("filled", filled.data.status)
-        self.assertEqual("0.001", filled.data.filled_quantity)
-        self.assertEqual("46548", filled.data.average_fill_price)
-        assert filled.fill is not None
-        self.assertEqual(("0.001", "46548"), (filled.fill.quantity, filled.fill.price))
+        self.assertEqual("BTC-USD", filled.data.order.symbol)
+        self.assertEqual("filled", filled.data.order.status)
+        self.assertEqual("0.001", filled.data.order.filled_quantity)
+        self.assertEqual("46548", filled.data.order.average_fill_price)
+        assert filled.data.fill is not None
+        self.assertEqual(("0.001", "46548"), (filled.data.fill.quantity, filled.data.fill.price))
+        self.assertEqual(("orders", ["sub_1"], "alpaca"), (filled.channel, filled.subscriptions, filled.context.broker_slug))
+        self.assertEqual(datetime(2026, 12, 20, 13, 3, 48, 292000, tzinfo=timezone.utc), filled.occurred_at)
         self.assertEqual([OrderEvent.CREATED, OrderEvent.UPDATED, OrderEvent.REPLACED, OrderEvent.CANCELED], [
             m.event for m in (parse_message(real_frame("order", e)) for e in ("created", "updated", "replaced", "canceled")) if isinstance(m, OrderUpdate)
         ])
-        self.assertIsNone(parse_message(real_frame("order", "created")).fill)  # type: ignore[union-attr]
+        updated = parse_message(real_frame("order", "updated"))
+        assert isinstance(updated, OrderUpdate)
+        self.assertIsNone(updated.data.fill)
+        self.assertIsNone(updated.occurred_at)
 
     def test_a_position_is_a_change_with_closed_and_a_nullable_entry_price(self) -> None:
         change = parse_message(real_frame("position"))
         assert isinstance(change, PositionUpdate)
 
-        self.assertEqual(("BTC-USD", "long", False), (change.data.symbol, change.data.side, change.data.closed))
-        self.assertIsNone(change.data.average_entry_price)
+        self.assertEqual(("BTC-USD", "long", False), (change.data.position.symbol, change.data.position.side, change.data.position.closed))
+        self.assertIsNone(change.data.position.average_entry_price)
+        self.assertEqual(("positions", None, None), (change.channel, change.event, change.occurred_at))
+        self.assertEqual("paper", change.context.mode)
 
     def test_snapshots_hold_typed_orders_or_positions_in_data(self) -> None:
         orders = parse_message(real_frame("snapshot", "orders"))
         positions = parse_message(real_frame("snapshot", "positions"))
         assert isinstance(orders, Snapshot) and isinstance(positions, Snapshot)
 
-        self.assertIsInstance(orders.data[0], StreamOrder)
-        self.assertIsInstance(positions.data[0], StreamPosition)
-        self.assertEqual("46533.561", positions.data[0].average_entry_price)  # type: ignore[union-attr]
+        assert orders.data.orders is not None and positions.data.positions is not None
+        self.assertIsInstance(orders.data.orders[0], StreamOrder)
+        self.assertIsInstance(positions.data.positions[0], StreamPosition)
+        self.assertEqual("46533.561", positions.data.positions[0].average_entry_price)
+        self.assertIsNone(orders.data.positions)
+        self.assertIsNone(positions.data.orders)
 
     async def test_a_stream_yields_each_real_frame_typed(self) -> None:
         clock = FakeClock()
@@ -2099,6 +2123,11 @@ class RealFramesTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([entry["expect"] for entry in entries], [facts_of(m) for m in wire])
 
 
+def wire_time(time: Optional[datetime]) -> Optional[str]:
+    """A time as the wire writes it, to the millisecond."""
+    return None if time is None else time.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
 def facts_of(message: Any) -> Dict[str, Any]:
     """What a typed message says, in the words of the shared expectations (the wire's names, the same list in every SDK)."""
     if isinstance(message, Hello):
@@ -2106,31 +2135,43 @@ def facts_of(message: Any) -> Dict[str, Any]:
     if isinstance(message, Subscribed):
         return {"type": "subscribed", "subscription_id": message.subscription_id}
     if isinstance(message, Snapshot):
+        items = message.data.orders if message.channel == "orders" else message.data.positions
+        assert items is not None
         return {
-            "type": "snapshot", "stream": message.stream, "seq": message.seq, "reason": message.reason, "part": message.part, "parts": message.parts,
-            "items": len(message.data), "symbol": message.data[0].symbol,
+            "type": "snapshot", "channel": message.channel, "seq": message.seq, "reason": message.reason, "part": message.part, "parts": message.parts,
+            "items": len(items), "symbol": items[0].symbol,
         }
     if isinstance(message, OrderUpdate):
+        order, fill = message.data.order, message.data.fill
         return {
-            "type": "order", "event": message.event, "seq": message.seq, "id": message.data.id, "status": message.data.status, "symbol": message.data.symbol,
-            "quantity": message.data.quantity, "filled_quantity": message.data.filled_quantity, "fill_price": message.fill.price if message.fill else None,
+            "type": "order", "event": message.event, "seq": message.seq, "id": order.id, "status": order.status, "symbol": order.symbol,
+            "quantity": order.quantity, "filled_quantity": order.filled_quantity, "fill_price": fill.price if fill else None,
+            "occurred_at": wire_time(message.occurred_at),
         }
     if isinstance(message, PositionUpdate):
+        position = message.data.position
         return {
-            "type": "position", "seq": message.seq, "symbol": message.data.symbol, "side": message.data.side, "closed": message.data.closed,
-            "quantity": message.data.quantity, "average_entry_price": message.data.average_entry_price,
+            "type": "position", "seq": message.seq, "symbol": position.symbol, "side": position.side, "closed": position.closed,
+            "quantity": position.quantity, "average_entry_price": position.average_entry_price,
         }
     if isinstance(message, QuoteUpdate):
-        return {"type": "quote", "symbol": message.data.symbol, "bid": message.data.bid, "ask": message.data.ask, "broker_slug": message.source.broker_slug}
+        quoted = message.data.quote
+        return {
+            "type": "quote", "symbol": quoted.symbol, "bid": quoted.bid, "ask": quoted.ask, "broker_slug": message.context.broker_slug,
+            "occurred_at": wire_time(message.occurred_at),
+        }
     if isinstance(message, BarUpdate):
-        data = message.data
+        data = message.data.bar
         return {
             "type": "bar", "symbol": data.symbol, "timeframe": data.timeframe, "session": data.session, "time": data.time.isoformat().replace("+00:00", "Z"),
             "open": data.open, "high": data.high, "low": data.low, "close": data.close, "volume": data.volume, "closed": data.closed,
-            "broker_slug": message.source.broker_slug,
+            "broker_slug": message.context.broker_slug,
         }
-    if isinstance(message, AccountStatus):
-        return {"type": "account.status", "state": message.state, "channel": message.channel}
+    if isinstance(message, StatusUpdate):
+        return {
+            "type": "status", "state": message.data.status.state, "reason": message.data.status.reason, "channel": message.channel,
+            "connection_account_id": message.context.connection_account_id, "occurred_at": wire_time(message.occurred_at),
+        }
     if isinstance(message, ErrorMessage):
         return {"type": "error", "code": message.code, "message": message.message}
 
@@ -2224,14 +2265,15 @@ class BarsTest(unittest.IsolatedAsyncioTestCase):
         frame = bar(timeframe="7m", session="overnight")
         update = parse_message(frame)
         assert isinstance(update, BarUpdate)
+        streamed = update.data.bar
 
-        self.assertIsInstance(update.data, Bar)
-        self.assertEqual(datetime(2027, 1, 4, 15, 4, tzinfo=timezone.utc), update.data.time)
-        self.assertEqual(("189.10", "189.40", "189.00", "189.20", None), (update.data.open, update.data.high, update.data.low, update.data.close, update.data.volume))
-        self.assertEqual(("AAPL", "7m", "overnight", False), (update.data.symbol, update.data.timeframe, update.data.session, update.data.closed))
-        self.assertEqual(frame["data"], json.loads(update.data.to_json()))
-        self.assertEqual(update.data, StreamBar.from_dict(update.data.to_dict()))
-        self.assertIsInstance(parse_message({**frame, "data": {"symbol": "AAPL"}}), Unknown)
+        self.assertIsInstance(streamed, Bar)
+        self.assertEqual(datetime(2027, 1, 4, 15, 4, tzinfo=timezone.utc), streamed.time)
+        self.assertEqual(("189.10", "189.40", "189.00", "189.20", None), (streamed.open, streamed.high, streamed.low, streamed.close, streamed.volume))
+        self.assertEqual(("AAPL", "7m", "overnight", False), (streamed.symbol, streamed.timeframe, streamed.session, streamed.closed))
+        self.assertEqual(frame["data"]["bar"], json.loads(streamed.to_json()))
+        self.assertEqual(streamed, StreamBar.from_dict(streamed.to_dict()))
+        self.assertIsInstance(parse_message({**frame, "data": {"bar": {"symbol": "AAPL"}}}), Unknown)
 
     async def held(self, size: int, *frames: Dict[str, Any]) -> List[Any]:
         """What a stream whose reader waits delivers first, of a queue of ``size``: the closes of the bars, in order."""
@@ -2244,7 +2286,7 @@ class BarsTest(unittest.IsolatedAsyncioTestCase):
         for frame in frames:
             socket.push(frame)
         await self.clock.settle()
-        closes = [message.data.close for message in [await stream.__anext__() for _ in range(size)] if isinstance(message, BarUpdate)]
+        closes = [message.data.bar.close for message in [await stream.__anext__() for _ in range(size)] if isinstance(message, BarUpdate)]
         await stream.close()
 
         return closes
@@ -2258,7 +2300,7 @@ class BarsTest(unittest.IsolatedAsyncioTestCase):
             ("time", bar("15:04", "1"), bar("15:05", "2")),
             ("timeframe", bar(close="1"), bar(close="2", timeframe="5m")),
             ("session", bar(close="1"), bar(close="2", session="extended")),
-            ("source", bar(close="1"), {**bar(close="2"), "source": {"source": "traderspost"}}),
+            ("source", bar(close="1"), {**bar(close="2"), "context": {"source": "traderspost"}}),
             ("subscription", bar(close="1"), {**bar(close="2"), "subscriptions": ["sub_2"]}),
         ):
             with self.subTest(case):
@@ -2309,40 +2351,154 @@ class RetryAfterDateTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(60 < (refused.exception.retry_after or 0) <= 121, refused.exception.retry_after)
 
 
-def _app_event(kind: str, stream: str, event: str, data: Dict[str, Any]) -> Dict[str, Any]:
+def _event(kind: str, data: Dict[str, Any], **envelope: Any) -> Dict[str, Any]:
     return {
-        "type": kind, "ts": "2026-01-02T15:04:05.482Z", "subscriptions": ["s1"], "stream": stream, "event": event,
-        "event_id": "01948a2e-7c31-7d5a-9b64-2f1e8c0a9d37", "account_id": "0b9f3c1e-2a54-4c6d-8f10-7a3e5d9c4b21",
+        "type": kind, "ts": "2026-01-02T15:04:05.482Z", "subscriptions": ["sub_1"], "context": {"connection_account_id": "a1", "mode": "paper"}, "channel": None,
+        "event": None, "occurred_at": None, "data": data, **envelope,
+    }
+
+
+class EnvelopeTest(unittest.TestCase):
+    """What every event has, whatever its type, and what a later server may add to it."""
+
+    def test_every_kind_reads_the_envelope(self) -> None:
+        snapshot = {"seq": 1, "as_of": "2026-01-02T15:04:05Z", "reason": "subscribe", "part": 1, "parts": 1}
+        order = real_frame("order", "updated")["data"]["order"]
+
+        for frame, model in (
+            (_event("quote", quote()["data"], channel="quotes"), QuoteUpdate),
+            (_event("bar", bar()["data"], channel="bars"), BarUpdate),
+            (_event("order", {"order": order, "fill": None}, channel="orders", event="updated", seq=1), OrderUpdate),
+            (_event("position", {"position": {"symbol": "AAPL", "side": "long", "quantity": "1", "closed": False}}, channel="positions", seq=1), PositionUpdate),
+            (_event("snapshot", {"orders": [order]}, channel="orders", **snapshot), Snapshot),
+            (_event("status", {"status": {"state": "open", "reason": None, "since": "2026-01-02T15:04:05Z"}}, channel="orders"), StatusUpdate),
+            ({**SIGNAL_EVENT, "occurred_at": None}, AppEvent),
+            (_event("access.changed", {"access": {"added": [], "removed": [], "grant_version": 7}}, subscriptions=[], context=None), AccessChanged),
+        ):
+            with self.subTest(type=frame["type"]):
+                message: Any = parse_message(frame)
+
+                self.assertIsInstance(message, model)
+                self.assertEqual("2026-01-02T15:04:05.482Z", wire_time(message.ts))
+                self.assertIsNone(message.occurred_at)
+                for key in ("type", "subscriptions", "channel", "event"):
+                    self.assertEqual(frame[key], getattr(message, key))
+                self.assertEqual(frame["context"], message.context and message.context.model_dump(exclude_none=True))
+
+    def test_a_status_says_in_its_context_whose_it_is(self) -> None:
+        since = "2026-01-02T15:04:05.000Z"
+
+        for context, channel, state, reason in (
+            ({"connection_account_id": "a1", "mode": "live", "broker_slug": "topstep", "platform_broker_slug": "projectx"}, "orders", "closed", "auth_failed"),
+            ({"source": "massive"}, "quotes", "open", None),
+            ({"account_id": "0b9f3c1e-2a54-4c6d-8f10-7a3e5d9c4b21"}, "signals", "reconnecting", None),
+        ):
+            with self.subTest(channel=channel):
+                message = parse_message(_event("status", {"status": {"state": state, "reason": reason, "since": since}}, context=context, channel=channel, occurred_at=since))
+
+                assert isinstance(message, StatusUpdate)
+                self.assertEqual(context, message.context.model_dump(exclude_none=True))
+                self.assertEqual((channel, ["sub_1"]), (message.channel, message.subscriptions))
+                self.assertEqual((state, reason), (message.data.status.state, message.data.status.reason))
+                self.assertEqual((since, since), (wire_time(message.data.status.since), wire_time(message.occurred_at)))
+
+    def test_an_event_of_an_unknown_type_has_its_envelope_readable(self) -> None:
+        frame = _event("margin", {"margin": {"used": "1.5"}}, channel="margins", event="called", occurred_at="2026-01-02T15:04:05.000Z")
+        message = parse_message(frame)
+
+        assert isinstance(message, Unknown) and message.context is not None
+        self.assertEqual(("margin", ["sub_1"], "margins", "called"), (message.type, message.subscriptions, message.channel, message.event))
+        self.assertEqual(("2026-01-02T15:04:05.482Z", "2026-01-02T15:04:05.000Z"), (wire_time(message.ts), wire_time(message.occurred_at)))
+        self.assertEqual(("a1", "paper"), (message.context.connection_account_id, message.context.mode))
+        self.assertEqual({"margin": {"used": "1.5"}}, message.data)
+        self.assertEqual(frame, message.raw)
+
+    def test_an_unknown_message_that_is_no_event_has_nothing_but_its_json(self) -> None:
+        frame = {"type": 7, "ts": "soon", "subscriptions": "sub_1", "context": "me", "channel": {}, "event": 1, "occurred_at": [], "data": "text"}
+        message = parse_message(frame)
+
+        self.assertEqual({**dict.fromkeys(frame), "raw": frame}, message.model_dump())
+        self.assertEqual({**dict.fromkeys(frame), "raw": {}}, parse_message({}).model_dump())
+
+    def test_an_unknown_value_stays_readable_as_text(self) -> None:
+        order = {**real_frame("order", "updated")["data"]["order"], "status": "parked"}
+        changed = parse_message(_event("order", {"order": order, "fill": None}, channel="fast_orders", event="parked", seq=1))
+        status = parse_message(_event("status", {"status": {"state": "dozing", "reason": "full_moon", "since": None}}, channel="tides"))
+        snapshot = parse_message(_event("snapshot", {"tides": [1]}, channel="tides", seq=1, as_of="2026-01-02T15:04:05Z", reason="tide", part=1, parts=1))
+
+        assert isinstance(changed, OrderUpdate) and isinstance(status, StatusUpdate) and isinstance(snapshot, Snapshot)
+        self.assertEqual(("fast_orders", "parked", "parked"), (changed.channel, changed.event, changed.data.order.status))
+        self.assertEqual(("tides", "dozing", "full_moon"), (status.channel, status.data.status.state, status.data.status.reason))
+        self.assertEqual(("tides", "tide", {"tides": [1]}), (snapshot.channel, snapshot.reason, snapshot.data.model_extra))
+
+    def test_an_unknown_field_is_kept_wherever_it_is(self) -> None:
+        frame = quote()
+        frame["data"]["quote"]["mood"] = "calm"
+        message = parse_message({**frame, "tide": 1, "context": {"source": "massive", "desk": "b"}, "data": {**frame["data"], "depth": {"bids": []}}})
+
+        assert isinstance(message, QuoteUpdate)
+        self.assertEqual(
+            ({"tide": 1}, {"desk": "b"}, {"depth": {"bids": []}}, {"mood": "calm"}),
+            (message.model_extra, message.context.model_extra, message.data.model_extra, message.data.quote.model_extra),
+        )
+
+
+def _app_event(kind: str, channel: str, event: str, data: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "type": kind, "ts": "2026-01-02T15:04:05.482Z", "subscriptions": ["s1"], "channel": channel, "event": event,
+        "event_id": "01948a2e-7c31-7d5a-9b64-2f1e8c0a9d37", "context": {"account_id": "0b9f3c1e-2a54-4c6d-8f10-7a3e5d9c4b21"},
         "occurred_at": "2026-01-02T15:04:05Z", "data": data,
     }
 
 
-TRADE_EVENT = _app_event("trade", "trades", "submitted", {
+TRADE_EVENT = _app_event("trade", "trades", "submitted", {"trade": {
     "id": "8c2f1f4e-6a1d-4b7a-9a43-0f6b9d2c7e15", "subscription_id": "5d1a7c93-0b8e-4a26-b7f4-6e3c9d02a148",
     "strategy_id": "2e7b4a90-1c35-4f82-9d6a-b08c5e13f7a2", "status": "submitted",
-})
-SIGNAL_EVENT = _app_event("signal", "signals", "created", {"id": "8c2f1f4e-6a1d-4b7a-9a43-0f6b9d2c7e15", "webhook_id": "2e7b4a90-1c35-4f82-9d6a-b08c5e13f7a2"})
+}})
+SIGNAL_EVENT = _app_event("signal", "signals", "created", {"signal": {"id": "8c2f1f4e-6a1d-4b7a-9a43-0f6b9d2c7e15", "webhook_id": "2e7b4a90-1c35-4f82-9d6a-b08c5e13f7a2"}})
+ANALYTICS_EVENT = _app_event("analytics", "analytics", "updated", {"analytics": {"id": "0b9f3c1e-2a54-4c6d-8f10-7a3e5d9c4b21"}})
 
 
 class AppEventTest(unittest.IsolatedAsyncioTestCase):
-    def test_signal_trade_and_a_kind_added_later_are_app_events(self) -> None:
-        later = _app_event("strategy", "strategies", "paused", {"id": "x", "new_key": {"a": 1}})
+    def test_signal_trade_analytics_and_a_kind_added_later_are_app_events(self) -> None:
+        later = _app_event("strategy", "strategies", "paused", {"strategy": {"id": "x", "new_key": {"a": 1}}})
 
-        for frame in (SIGNAL_EVENT, TRADE_EVENT, later):
+        for frame in (SIGNAL_EVENT, TRADE_EVENT, ANALYTICS_EVENT, later):
             with self.subTest(type=frame["type"]):
                 message = parse_message(frame)
 
                 assert isinstance(message, AppEvent)
-                for key in ("type", "stream", "event", "event_id", "account_id", "data", "subscriptions"):
+                for key in ("type", "channel", "event", "event_id", "subscriptions"):
                     self.assertEqual(frame[key], getattr(message, key))
-                self.assertEqual("2026-01-02T15:04:05+00:00", message.occurred_at.isoformat())
+                self.assertEqual(frame["data"], message.data.model_dump(exclude_none=True))
+                self.assertEqual("0b9f3c1e-2a54-4c6d-8f10-7a3e5d9c4b21", message.context.account_id)
+                self.assertEqual(datetime(2026, 1, 2, 15, 4, 5, tzinfo=timezone.utc), message.occurred_at)
+
+    def test_the_object_of_an_app_event_is_typed_and_that_of_a_later_kind_readable(self) -> None:
+        signal, trade, analytics = (parse_message(frame) for frame in (SIGNAL_EVENT, TRADE_EVENT, ANALYTICS_EVENT))
+        later = parse_message(_app_event("strategy", "strategies", "paused", {"strategy": {"id": "x"}}))
+
+        assert isinstance(signal, AppEvent) and isinstance(trade, AppEvent) and isinstance(analytics, AppEvent) and isinstance(later, AppEvent)
+        assert signal.data.signal is not None and trade.data.trade is not None and analytics.data.analytics is not None
+        self.assertEqual("2e7b4a90-1c35-4f82-9d6a-b08c5e13f7a2", signal.data.signal.webhook_id)
+        self.assertEqual(("5d1a7c93-0b8e-4a26-b7f4-6e3c9d02a148", "submitted"), (trade.data.trade.subscription_id, trade.data.trade.status))
+        self.assertEqual("0b9f3c1e-2a54-4c6d-8f10-7a3e5d9c4b21", analytics.data.analytics.id)
+        self.assertIsNone(trade.data.signal)
+        self.assertEqual({"strategy": {"id": "x"}}, later.data.model_extra)
+
+    def test_an_app_event_whose_source_gives_no_time_is_still_one(self) -> None:
+        message = parse_message({**TRADE_EVENT, "occurred_at": None})
+
+        assert isinstance(message, AppEvent)
+        self.assertIsNone(message.occurred_at)
 
     def test_a_frame_without_the_shape_of_an_app_event_stays_unknown(self) -> None:
-        for key in ("type", "stream", "event", "event_id", "account_id", "occurred_at", "data"):
+        for key in ("type", "channel", "event", "event_id", "context", "data"):
             with self.subTest(missing=key):
                 self.assertIsInstance(parse_message({name: value for name, value in TRADE_EVENT.items() if name != key}), Unknown)
 
         self.assertIsInstance(parse_message({**TRADE_EVENT, "data": []}), Unknown)
+        self.assertIsInstance(parse_message({**TRADE_EVENT, "context": {"source": "massive"}}), Unknown)
 
     def test_the_subscription_names_its_channels_and_no_accounts(self) -> None:
         self.assertEqual({"op": "subscribe", "id": "s1", "channels": ["signals", "trades"]}, Subscription.app_events().command("s1"))

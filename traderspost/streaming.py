@@ -6,7 +6,7 @@ Install the optional dependency (``pip install "traderspost[streaming]"``), then
         async with client.stream("market", Subscription.quotes(["AAPL", "BTC-USD"])) as stream:
             async for message in stream:
                 if isinstance(message, QuoteUpdate):
-                    print(message.data.symbol, message.data.bid, message.data.ask)
+                    print(message.data.quote.symbol, message.data.quote.bid, message.data.quote.ask)
 
 A stream is one socket on one endpoint (``"market"`` for quotes and bars, ``"trading"`` for orders and positions, ``"events"`` for the app events
 of your TradersPost account, such as signals and trades). It opens a new session for
@@ -390,13 +390,15 @@ class _Access:
 
     def changed(self, message: "AccessChanged") -> Set[str]:
         """Takes an ``access.changed`` and answers the accounts of which no mode is left."""
-        for added in message.added:
+        access = message.data.access
+
+        for added in access.added:
             self._open.add((added.connection_account_id, str(added.mode)))
             self._listed.add(added.connection_account_id)
 
-        self._open -= {(removed.connection_account_id, str(removed.mode)) for removed in message.removed}
+        self._open -= {(removed.connection_account_id, str(removed.mode)) for removed in access.removed}
 
-        return {removed.connection_account_id for removed in message.removed} - {account for account, _ in self._open}
+        return {removed.connection_account_id for removed in access.removed} - {account for account, _ in self._open}
 
 
 def _record_id(value: str) -> str:
@@ -658,9 +660,9 @@ def websockets_connect(*, open_timeout: float = 10.0, max_size: int = 2**20, ssl
 
 def _bar_key(message: BarUpdate) -> Tuple[Any, ...]:
     """What two states of one bar have in common."""
-    source, bar = message.source, message.data
+    context, bar = message.context, message.data.bar
 
-    return (source.connection_account_id, source.mode, source.source, bar.symbol, bar.timeframe, bar.session, bar.time, tuple(sorted(message.subscriptions)))
+    return (context.connection_account_id, context.mode, context.source, bar.symbol, bar.timeframe, bar.session, bar.time, tuple(sorted(message.subscriptions)))
 
 
 class _Mailbox:
@@ -719,7 +721,7 @@ class _Mailbox:
             if isinstance(queued, BarUpdate):
                 key = _bar_key(queued)
 
-                if key in newer and not queued.data.closed:
+                if key in newer and not queued.data.bar.closed:
                     oldest = len(self._items) - behind
 
                 newer.add(key)
@@ -1336,7 +1338,7 @@ class Stream:
                     document = None
 
                 if not isinstance(document, dict):
-                    await self._deliver(state, Unknown(type="", raw={"frame": frame if isinstance(frame, str) else frame.decode("utf-8", "replace")}))
+                    await self._deliver(state, Unknown(raw={"frame": frame if isinstance(frame, str) else frame.decode("utf-8", "replace")}))
                     continue
 
                 message = parse_message(document)
